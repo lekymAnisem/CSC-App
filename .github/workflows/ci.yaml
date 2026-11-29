@@ -211,16 +211,31 @@ jobs:
             echo "::error::SONAR_HOST_URL points to the hosted runner's own loopback interface. Use the SonarQube server's reachable HTTPS URL or its private tailnet URL."
             exit 1
           fi
-          if ! status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
-            --connect-timeout 5 --max-time 12 --retry 1 --retry-max-time 15 \
-            "${SONAR_HOST_URL%/}/api/server/version"); then
-            echo "::error::This runner cannot reach SonarQube. Check SONAR_HOST_URL, DNS, routing, firewall rules, and TLS. For a private server, see the SonarQube networking section in docs/deployment.md."
+          host="${authority%%:*}"
+          if [[ "$SONAR_TAILSCALE" != true && ( "$host" == *.ts.net ||
+                "$host" =~ ^(10\.[0-9]+|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+$ ||
+                "$host" =~ ^100\.(6[4-9]|[789][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+$ ) ]]; then
+            echo "::error::SONAR_HOST_URL is private and the network step is disabled. Set SONAR_TAILSCALE=true under GitHub Actions Variables after configuring the tailnet route and its OIDC secrets."
             exit 1
           fi
-          case "$status" in
-            200|401|403) echo "reachable=true" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::The SonarQube version endpoint returned HTTP $status. Check the server URL, context path, and reverse proxy."; exit 1 ;;
-          esac
+          if status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout 5 --max-time 12 --retry 1 --retry-max-time 15 \
+            "${SONAR_HOST_URL%/}/api/server/version"); then
+            case "$status" in
+              200|401|403) echo "reachable=true" >> "$GITHUB_OUTPUT" ;;
+              *) echo "::error::The SonarQube version endpoint returned HTTP $status. Check the server URL, context path, and reverse proxy."; exit 1 ;;
+            esac
+          else
+            case "$?" in
+              6) reason="DNS could not resolve the server name" ;;
+              7) reason="the connection to the server could not be established" ;;
+              28) reason="the network request timed out" ;;
+              35|60) reason="TLS negotiation or certificate verification failed" ;;
+              *) reason="the network request failed" ;;
+            esac
+            echo "::error::SonarQube probe failed because $reason. Check the server endpoint and the network path from this runner."
+            exit 1
+          fi
 
       - name: Checkout repository
         if: steps.sonar-access.outputs.reachable == 'true'

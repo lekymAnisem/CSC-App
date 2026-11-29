@@ -57,6 +57,8 @@ If you open SonarQube at `http://localhost:9000` through an SSH port forward, us
 
 For a private SonarQube server, the workflow can join a Tailscale network from an ephemeral GitHub-hosted runner. Configure the server or a subnet router in your tailnet. Create a federated OIDC identity restricted to this repository's `main` branch and allow its `tag:examdesk-sonar-ci` tag to reach only the SonarQube listener. Add the `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` Actions secrets, set the repository variable `SONAR_TAILSCALE=true`, and use the server's tailnet URL in `SONAR_HOST_URL`. In this mode the SonarQube job runs on `main`. The regular CI checks still run on pull requests. [Tailscale GitHub Action](https://tailscale.com/docs/integrations/github/github-action)
 
+In GitHub, add `SONAR_TAILSCALE` under **Settings → Secrets and variables → Actions → Variables**. Store the other three values on the **Secrets** tab. If **Connect to private SonarQube network** shows **Skipped** on a main run, check the variable before rerunning the job.
+
 ## Monitoring and recovery
 
 ```sh
