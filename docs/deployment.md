@@ -49,6 +49,14 @@ If signup returns “Request origin is not allowed,” check the exact browser a
 
 Only the app and signed upload routes are public. The upload hostname routes PUT and CORS preflight requests to quarantine, and scanned files are read through the authorized API. PostgreSQL, Redis, SeaweedFS administration, Prometheus, Grafana, and Argo CD use private services. Redis and PostgreSQL clients verify internal TLS. The payments mock is disabled in the cluster.
 
+### SonarQube networking
+
+Set the GitHub Actions secrets `SONAR_HOST_URL` to the base URL of the SonarQube Server and `SONAR_TOKEN` to a project analysis token for `csc-app`. The hosted runner must be able to reach that URL. A localhost address refers to the runner itself. The job checks the version endpoint first, then waits for the quality gate before allowing ECR publishing.
+
+If you open SonarQube at `http://localhost:9000` through an SSH port forward, use the actual server's reachable URL in Actions. For private access, configure the route on the machine running SonarQube so CI can reach it even when your laptop or SSH session is off.
+
+For a private SonarQube server, the workflow can join a Tailscale network from an ephemeral GitHub-hosted runner. Configure the server or a subnet router in your tailnet. Create a federated OIDC identity restricted to this repository's `main` branch and allow its `tag:examdesk-sonar-ci` tag to reach only the SonarQube listener. Add the `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` Actions secrets, set the repository variable `SONAR_TAILSCALE=true`, and use the server's tailnet URL in `SONAR_HOST_URL`. In this mode the SonarQube job runs on `main`. The regular CI checks still run on pull requests. [Tailscale GitHub Action](https://tailscale.com/docs/integrations/github/github-action)
+
 ## Monitoring and recovery
 
 ```sh

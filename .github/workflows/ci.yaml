@@ -129,25 +129,6 @@ jobs:
             /infra
 
       # ==========================================
-      # SONARQUBE STATIC CODE ANALYSIS
-      # ==========================================
-      - name: SonarQube Analysis
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-        if: ${{ env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != '' }}
-        uses: SonarSource/sonarqube-scan-action@v6
-        with:
-          args: >
-            -Dsonar.projectKey=csc-app
-            -Dsonar.projectName="CSC App"
-            -Dsonar.sources=backend/src,frontend/src
-            -Dsonar.sourceEncoding=UTF-8
-            -Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/**,**/uploads/**
-            -Dsonar.qualitygate.wait=true
-            -Dsonar.qualitygate.timeout=300
-
-      # ==========================================
       # TRIVY FILESYSTEM SECURITY SCAN
       # ==========================================
       - name: Trivy File System Scan
@@ -180,12 +161,98 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  sonar:
+    name: SonarQube Quality Gate
+    needs: test
+    # Private network access is only for main, never a pull request checkout.
+    if: ${{ vars.SONAR_TAILSCALE != 'true' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Connect to private SonarQube network
+        if: vars.SONAR_TAILSCALE == 'true'
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:examdesk-sonar-ci
+
+      - name: Check SonarQube reachability
+        id: sonar-access
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TAILSCALE: ${{ vars.SONAR_TAILSCALE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SONAR_HOST_URL" && -z "$SONAR_TOKEN" && "$SONAR_TAILSCALE" != true ]]; then
+            echo "SonarQube is unconfigured for this event."
+            exit 0
+          fi
+          if [[ -z "$SONAR_HOST_URL" || -z "$SONAR_TOKEN" ]]; then
+            echo "::error::Set both SONAR_HOST_URL and SONAR_TOKEN in GitHub Actions secrets."
+            exit 1
+          fi
+          if [[ "$SONAR_HOST_URL" != http://* && "$SONAR_HOST_URL" != https://* ]]; then
+            echo "::error::SONAR_HOST_URL must be an HTTP or HTTPS URL."
+            exit 1
+          fi
+          authority="${SONAR_HOST_URL#*://}"
+          authority=$(printf '%s' "${authority%%/*}" | tr '[:upper:]' '[:lower:]')
+          if [[ "$authority" =~ ^localhost\.?(:[0-9]+)?$ ||
+                "$authority" =~ ^127(\.[0-9]{1,3}){3}(:[0-9]+)?$ ||
+                "$authority" =~ ^\[::1\](:[0-9]+)?$ ]]; then
+            echo "::error::SONAR_HOST_URL points to the hosted runner's own loopback interface. Use the SonarQube server's reachable HTTPS URL or its private tailnet URL."
+            exit 1
+          fi
+          if ! status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout 5 --max-time 12 --retry 1 --retry-max-time 15 \
+            "${SONAR_HOST_URL%/}/api/server/version"); then
+            echo "::error::This runner cannot reach SonarQube. Check SONAR_HOST_URL, DNS, routing, firewall rules, and TLS. For a private server, see the SonarQube networking section in docs/deployment.md."
+            exit 1
+          fi
+          case "$status" in
+            200|401|403) echo "reachable=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::The SonarQube version endpoint returned HTTP $status. Check the server URL, context path, and reverse proxy."; exit 1 ;;
+          esac
+
+      - name: Checkout repository
+        if: steps.sonar-access.outputs.reachable == 'true'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: steps.sonar-access.outputs.reachable == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install analysis dependencies
+        if: steps.sonar-access.outputs.reachable == 'true'
+        run: npm ci && npm run db:generate
+
+      - name: SonarQube Analysis
+        if: steps.sonar-access.outputs.reachable == 'true'
+        uses: SonarSource/sonarqube-scan-action@v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
   # ==============================================
   # BUILD, SCAN AND PUSH DOCKER IMAGES
   # ==============================================
   build-and-push:
     name: Build and Release Docker Images
-    needs: test
+    needs: [test, sonar]
 
     if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
