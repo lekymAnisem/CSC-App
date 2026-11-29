@@ -175,13 +175,34 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Connect to private SonarQube network
+      - name: Validate Tailscale credentials
         if: vars.SONAR_TAILSCALE == 'true'
+        id: tailscale-auth
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$TS_OAUTH_CLIENT_ID" && -n "$TS_AUDIENCE" ]]; then
+            echo "method=oidc" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+            echo "method=authkey" >> "$GITHUB_OUTPUT"
+          else
+            [[ -n "$TS_OAUTH_CLIENT_ID" ]] || echo "::error::Missing GitHub Actions secret TS_OAUTH_CLIENT_ID."
+            [[ -n "$TS_AUDIENCE" ]] || echo "::error::Missing GitHub Actions secret TS_AUDIENCE."
+            echo "::error::Provide both OIDC secrets or configure the TAILSCALE_AUTHKEY secret."
+            exit 1
+          fi
+
+      - name: Connect to private SonarQube network
+        if: steps.tailscale-auth.outputs.method != ''
         uses: tailscale/github-action@v4
         with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:examdesk-sonar-ci
+          oauth-client-id: ${{ steps.tailscale-auth.outputs.method == 'oidc' && secrets.TS_OAUTH_CLIENT_ID || '' }}
+          audience: ${{ steps.tailscale-auth.outputs.method == 'oidc' && secrets.TS_AUDIENCE || '' }}
+          tags: ${{ steps.tailscale-auth.outputs.method == 'oidc' && 'tag:examdesk-sonar-ci' || '' }}
+          authkey: ${{ steps.tailscale-auth.outputs.method == 'authkey' && secrets.TAILSCALE_AUTHKEY || '' }}
 
       - name: Check SonarQube reachability
         id: sonar-access
@@ -215,7 +236,7 @@ jobs:
           if [[ "$SONAR_TAILSCALE" != true && ( "$host" == *.ts.net ||
                 "$host" =~ ^(10\.[0-9]+|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+$ ||
                 "$host" =~ ^100\.(6[4-9]|[789][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+$ ) ]]; then
-            echo "::error::SONAR_HOST_URL is private and the network step is disabled. Set SONAR_TAILSCALE=true under GitHub Actions Variables after configuring the tailnet route and its OIDC secrets."
+            echo "::error::SONAR_HOST_URL is private and the network step is disabled. Set SONAR_TAILSCALE=true under GitHub Actions Variables after configuring the tailnet route and credentials."
             exit 1
           fi
           if status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
