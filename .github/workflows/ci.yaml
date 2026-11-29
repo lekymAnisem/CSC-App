@@ -1,3 +1,4 @@
+
 name: CI and image release
 
 on:
@@ -11,18 +12,28 @@ permissions:
 
 jobs:
   test:
+    name: Test and Security Analysis
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     env:
       APP_ORIGIN: http://localhost:8080
       EXAMDESK_PORT: "8080"
       NODE_VERSION: "24"
       NODE_CACHE: npm
+
     steps:
-      - uses: actions/checkout@v4
+      # ==========================================
+      # CHECKOUT SOURCE CODE
+      # ==========================================
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # ==========================================
+      # SETUP TOOLS
+      # ==========================================
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -37,9 +48,25 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@v4
 
+      # ==========================================
+      # GITLEAKS SECRET SCANNING
+      # ==========================================
       - name: Scan source for secrets
-        run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$GITHUB_WORKSPACE/.gitleaks.toml:/config/.gitleaks.toml:ro" -w /repo ghcr.io/gitleaks/gitleaks:v8.30.1 detect --config=/config/.gitleaks.toml --redact --no-banner --exit-code=0
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$GITHUB_WORKSPACE/.gitleaks.toml:/config/.gitleaks.toml:ro" \
+            -w /repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            detect \
+            --config=/config/.gitleaks.toml \
+            --redact \
+            --no-banner \
+            --exit-code=1
 
+      # ==========================================
+      # APPLICATION TESTING
+      # ==========================================
       - name: Install dependencies
         run: npm ci
 
@@ -52,76 +79,142 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Build
+      - name: Build application
         run: npm run build
 
+      # ==========================================
+      # DEPENDENCY SECURITY
+      # ==========================================
       - name: Audit dependencies
         run: npm audit --audit-level=high
 
+      # ==========================================
+      # TERRAFORM VALIDATION
+      # ==========================================
       - name: Validate Terraform
         run: |
-          terraform -chdir=infra/terraform fmt -check
-          terraform -chdir=infra/terraform init -backend=false -input=false
+          set -euo pipefail
+
+          terraform -chdir=infra/terraform fmt -check -recursive
+
+          terraform -chdir=infra/terraform init \
+            -backend=false \
+            -input=false
+
           terraform -chdir=infra/terraform validate
 
-      - name: Report Terraform security findings
-        run: docker run --rm -v "$GITHUB_WORKSPACE/infra/terraform:/infra:ro" ghcr.io/aquasecurity/trivy:0.76.2 config --skip-dirs /infra/.terraform --severity HIGH,CRITICAL /infra
+      # ==========================================
+      # PREPARE SECURITY REPORTS
+      # ==========================================
+      - name: Create reports directory
+        if: always()
+        run: mkdir -p "$GITHUB_WORKSPACE/reports"
 
+      # ==========================================
+      # TERRAFORM SECURITY SCANNING
+      # ==========================================
+      - name: Trivy Terraform Security Scan
+        if: always()
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/infra/terraform:/infra:ro" \
+            -v "$GITHUB_WORKSPACE/reports:/reports" \
+            ghcr.io/aquasecurity/trivy:0.76.2 \
+            config \
+            --skip-dirs /infra/.terraform \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --format table \
+            --output /reports/trivy-terraform.txt \
+            /infra
+
+      # ==========================================
+      # SONARQUBE STATIC CODE ANALYSIS
+      # ==========================================
       - name: SonarQube Analysis
-        if: ${{ secrets.SONAR_TOKEN != '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-        run: |
-          # Install SonarQube scanner
-          curl -o sonar-scanner.zip -O https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-5.0.1.3006-linux.zip
-          unzip -o sonar-scanner.zip
-          sudo mv sonar-scanner-5.0.1.3006-linux/sonar-scanner /usr/local/bin/
+        if: ${{ env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != '' }}
+        uses: SonarSource/sonarqube-scan-action@v6
+        with:
+          args: >
+            -Dsonar.projectKey=csc-app
+            -Dsonar.projectName="CSC App"
+            -Dsonar.sources=backend/src,frontend/src
+            -Dsonar.sourceEncoding=UTF-8
+            -Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/**,**/uploads/**
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
 
-          # Run SonarQube analysis on backend and frontend
-          /usr/local/bin/sonar-scanner \
-            -Dsonar.projectKey=csc-app \
-            -Dsonar.projectName="CSC App" \
-            -Dsonar.sources=backend/src,frontend/src \
-            -Dsonar.sourceEncoding=UTF-8 \
-            -Dsonar.exclusions="**/node_modules/**,**/dist/**,**/coverage/**,**/uploads/**" \
-            -Dsonar.tests="backend/src/**/*.test.js,frontend/src/**/*.test.tsx"
-
-      - name: Trivy File System Scan (Source Code)
+      # ==========================================
+      # TRIVY FILESYSTEM SECURITY SCAN
+      # ==========================================
+      - name: Trivy File System Scan
+        if: always()
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" ghcr.io/aquasecurity/trivy:0.76.2 fs \
-            --format table \
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$GITHUB_WORKSPACE/reports:/reports" \
+            ghcr.io/aquasecurity/trivy:0.76.2 \
+            fs \
+            --scanners vuln,secret,misconfig \
             --severity HIGH,CRITICAL \
-            --output trivy-fs.txt \
+            --skip-dirs /repo/node_modules \
+            --skip-dirs /repo/infra/terraform/.terraform \
+            --skip-dirs /repo/reports \
+            --format table \
+            --exit-code 1 \
+            --output /reports/trivy-fs.txt \
             /repo
 
-      - name: Upload Trivy FS Report
+      # ==========================================
+      # UPLOAD SECURITY REPORTS
+      # ==========================================
+      - name: Upload Security Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: trivy-fs-report
-          path: trivy-fs.txt
-          retention-days: 7
+          name: source-security-reports
+          path: reports/*.txt
+          retention-days: 14
+          if-no-files-found: warn
 
+  # ==============================================
+  # BUILD, SCAN AND PUSH DOCKER IMAGES
+  # ==============================================
   build-and-push:
+    name: Build and Release Docker Images
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+
     runs-on: ubuntu-latest
     timeout-minutes: 50
+
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+
     env:
       AWS_REGION: ap-southeast-2
       ECR_REGISTRY: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com
       ECR_FRONTEND: cscapp-production-frontend
       ECR_BACKEND: cscapp-production-backend
       ECR_DATABASE: cscapp-production-database
+      TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+
     steps:
-      - uses: actions/checkout@v4
+      # ==========================================
+      # CHECKOUT SOURCE CODE
+      # ==========================================
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # ==========================================
+      # CONFIGURE AWS CREDENTIALS
+      # ==========================================
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -129,138 +222,260 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      # ==========================================
+      # CREATE ECR REPOSITORIES IF MISSING
+      # ==========================================
       - name: Ensure ECR repositories
         run: |
           set -euo pipefail
-          for repository in "$ECR_FRONTEND" "$ECR_BACKEND" "$ECR_DATABASE"; do
-            aws ecr describe-repositories --repository-names "$repository" >/dev/null 2>&1 || \
-              aws ecr create-repository --repository-name "$repository" \
+
+          for repository in \
+            "$ECR_FRONTEND" \
+            "$ECR_BACKEND" \
+            "$ECR_DATABASE"; do
+
+            if aws ecr describe-repositories \
+              --repository-names "$repository" \
+              >/dev/null 2>&1; then
+
+              echo "Repository already exists: $repository"
+
+            else
+
+              echo "Creating repository: $repository"
+
+              aws ecr create-repository \
+                --repository-name "$repository" \
                 --image-scanning-configuration scanOnPush=true \
-                --image-tag-mutability MUTABLE >/dev/null
+                --image-tag-mutability MUTABLE \
+                >/dev/null
+
+            fi
+
           done
 
-      - name: Login to ECR
+      # ==========================================
+      # LOGIN TO AMAZON ECR
+      # ==========================================
+      - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push images with Trivy scanning
+      # ==========================================
+      # PREPARE BUILD ENVIRONMENT
+      # ==========================================
+      - name: Prepare build environment
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          mkdir -p "$HOME/.cache/trivy"
+
+          echo "IMAGE_TAG=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+
+      # ==========================================
+      # BUILD FRONTEND IMAGE
+      # ==========================================
+      - name: Build Frontend Docker Image
         run: |
           set -euo pipefail
-          
-          echo "Building and scanning images..."
-          
-          IMAGE_TAG="${GITHUB_SHA::12}"
-          
-          # Build Frontend
-          echo "=== Building frontend image ==="
-          docker build -t "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" \
-            -f frontend/Dockerfile .
-          docker tag "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_FRONTEND:latest"
-          
-          # Scan Frontend
-          echo "=== Scanning frontend with Trivy ==="
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -v "$HOME/.cache:/root/.cache" \
-            ghcr.io/aquasecurity/trivy:0.76.2 image \
-            --scanners vuln \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --format table \
-            --output trivy-frontend.txt \
-            "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" || true
-          
-          # Build Backend
-          echo "=== Building backend image ==="
-          docker build -t "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" \
-            -f backend/Dockerfile .
-          docker tag "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_BACKEND:latest"
-          
-          # Scan Backend
-          echo "=== Scanning backend with Trivy ==="
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -v "$HOME/.cache:/root/.cache" \
-            ghcr.io/aquasecurity/trivy:0.76.2 image \
-            --scanners vuln \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --format table \
-            --output trivy-backend.txt \
-            "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" || true
-          
-          # Build Database (PostgreSQL)
-          echo "=== Building database image ==="
-          docker build -t "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" \
+
+          docker build \
+            --build-arg TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" \
+            -t "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" \
+            -f frontend/Dockerfile \
+            .
+
+      # ==========================================
+      # BUILD BACKEND IMAGE
+      # ==========================================
+      - name: Build Backend Docker Image
+        run: |
+          set -euo pipefail
+
+          docker build \
+            -t "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" \
+            -f backend/Dockerfile \
+            .
+
+      # ==========================================
+      # BUILD DATABASE IMAGE
+      # ==========================================
+      - name: Build Database Docker Image
+        run: |
+          set -euo pipefail
+
+          docker build \
+            -t "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" \
             -f database/Dockerfile \
             .
-          docker tag "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_DATABASE:latest"
-          
-          # Scan Database
-          echo "=== Scanning database with Trivy ==="
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -v "$HOME/.cache:/root/.cache" \
-            ghcr.io/aquasecurity/trivy:0.76.2 image \
-            --scanners vuln \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --format table \
-            --output trivy-database.txt \
-            "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" || true
-          
-          # Push all images
-          echo "=== Pushing images to ECR ==="
-          docker push "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG"
-          docker push "$ECR_REGISTRY/$ECR_FRONTEND:latest"
-          docker push "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG"
-          docker push "$ECR_REGISTRY/$ECR_BACKEND:latest"
-          docker push "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG"
-          docker push "$ECR_REGISTRY/$ECR_DATABASE:latest"
-          
-          echo "✓ All images built, scanned, and pushed successfully"
 
-      - name: Upload Trivy scan reports
+      # ==========================================
+      # SCAN FRONTEND IMAGE
+      # ==========================================
+      - name: Trivy Frontend Image Scan
+        if: always()
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE/reports:/reports" \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+            ghcr.io/aquasecurity/trivy:0.76.2 \
+            image \
+            --image-src docker \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --format table \
+            --exit-code 1 \
+            --output /reports/trivy-frontend.txt \
+            "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG"
+
+      # ==========================================
+      # SCAN BACKEND IMAGE
+      # ==========================================
+      - name: Trivy Backend Image Scan
+        if: always()
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE/reports:/reports" \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+            ghcr.io/aquasecurity/trivy:0.76.2 \
+            image \
+            --image-src docker \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --format table \
+            --exit-code 1 \
+            --output /reports/trivy-backend.txt \
+            "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG"
+
+      # ==========================================
+      # SCAN DATABASE IMAGE
+      # ==========================================
+      - name: Trivy Database Image Scan
+        if: always()
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE/reports:/reports" \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+            ghcr.io/aquasecurity/trivy:0.76.2 \
+            image \
+            --image-src docker \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --format table \
+            --exit-code 1 \
+            --output /reports/trivy-database.txt \
+            "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG"
+
+      # ==========================================
+      # UPLOAD IMAGE SECURITY REPORTS
+      # ==========================================
+      - name: Upload Trivy Image Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: trivy-scan-reports
-          path: trivy-*.txt
+          name: container-security-reports
+          path: reports/trivy-*.txt
           retention-days: 14
+          if-no-files-found: warn
 
-      - name: Report Terraform security in built images
-        if: always()
-        run: |
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE/infra/terraform:/infra:ro" \
-            ghcr.io/aquasecurity/trivy:0.76.2 config \
-            --severity HIGH,CRITICAL \
-            --format table \
-            /infra || true
-
-      - name: Set up git config
-        env:
-          GIT_AUTHOR_NAME: "github-actions[bot]"
-          GIT_AUTHOR_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
-        run: |
-          git config user.name "$GIT_AUTHOR_NAME"
-          git config user.email "$GIT_AUTHOR_EMAIL"
-
-      - name: Promote chart and image tags to GitOps
-        env:
-          IMAGE_TAG: ${{ github.sha }}
+      # ==========================================
+      # TAG APPROVED IMAGES
+      # ==========================================
+      - name: Tag Docker Images
         run: |
           set -euo pipefail
-          
-          # Create images YAML for GitOps
-          printf 'images:\n' > "$RUNNER_TEMP/images.yaml"
-          
-          frontend_image="${ECR_REGISTRY}/${ECR_FRONTEND}:${IMAGE_TAG::12}"
-          backend_image="${ECR_REGISTRY}/${ECR_BACKEND}:${IMAGE_TAG::12}"
-          database_image="${ECR_REGISTRY}/${ECR_DATABASE}:${IMAGE_TAG::12}"
-          
-          printf '  frontend: "%s"\n' "$frontend_image" >> "$RUNNER_TEMP/images.yaml"
-          printf '  backend: "%s"\n' "$backend_image" >> "$RUNNER_TEMP/images.yaml"
-          printf '  database: "%s"\n' "$database_image" >> "$RUNNER_TEMP/images.yaml"
-          
-          echo "Image references:"
-          cat "$RUNNER_TEMP/images.yaml"
+
+          for repository in \
+            "$ECR_FRONTEND" \
+            "$ECR_BACKEND" \
+            "$ECR_DATABASE"; do
+
+            docker tag \
+              "$ECR_REGISTRY/$repository:$IMAGE_TAG" \
+              "$ECR_REGISTRY/$repository:latest"
+
+          done
+
+      # ==========================================
+      # PUSH APPROVED IMAGES TO AWS ECR
+      # ==========================================
+      - name: Push Docker Images to ECR
+        run: |
+          set -euo pipefail
+
+          for repository in \
+            "$ECR_FRONTEND" \
+            "$ECR_BACKEND" \
+            "$ECR_DATABASE"; do
+
+            echo "Pushing $repository:$IMAGE_TAG"
+
+            docker push "$ECR_REGISTRY/$repository:$IMAGE_TAG"
+
+            docker push "$ECR_REGISTRY/$repository:latest"
+
+          done
+
+          echo "All approved images pushed successfully."
+
+      # ==========================================
+      # GENERATE GITOPS IMAGE REFERENCES
+      # ==========================================
+      - name: Generate GitOps Image References
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$GITHUB_WORKSPACE/release"
+
+          cat > "$GITHUB_WORKSPACE/release/images.yaml" <<EOF
+          images:
+            frontend: "${ECR_REGISTRY}/${ECR_FRONTEND}:${IMAGE_TAG}"
+            backend: "${ECR_REGISTRY}/${ECR_BACKEND}:${IMAGE_TAG}"
+            database: "${ECR_REGISTRY}/${ECR_DATABASE}:${IMAGE_TAG}"
+          EOF
+
+          cat "$GITHUB_WORKSPACE/release/images.yaml"
+
+      - name: Upload GitOps Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitops-release-${{ env.IMAGE_TAG }}
+          path: release/images.yaml
+          retention-days: 30
+
+      # ==========================================
+      # PIPELINE SUMMARY
+      # ==========================================
+      - name: Generate Pipeline Summary
+        if: success()
+        run: |
+          {
+            echo "## ExamDesk DevSecOps Release"
+            echo ""
+            echo "### Release Information"
+            echo ""
+            echo "| Component | Image Tag |"
+            echo "| --- | --- |"
+            echo "| Frontend | $IMAGE_TAG |"
+            echo "| Backend | $IMAGE_TAG |"
+            echo "| Database | $IMAGE_TAG |"
+            echo ""
+            echo "### Validation Results"
+            echo ""
+            echo "- Application tests passed"
+            echo "- Gitleaks scan passed"
+            echo "- Dependency audit passed"
+            echo "- Terraform validation passed"
+            echo "- Trivy security scans passed"
+            echo "- SonarQube passed if configured; otherwise skipped"
+            echo "- Docker images pushed to AWS ECR"
+            echo "- GitOps release artifact generated"
+            echo ""
+            echo "AWS Region: $AWS_REGION"
+            echo ""
+            echo "Kubernetes deployment is not included in this workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
