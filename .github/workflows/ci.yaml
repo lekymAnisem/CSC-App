@@ -68,7 +68,7 @@ jobs:
         run: docker run --rm -v "$GITHUB_WORKSPACE/infra/terraform:/infra:ro" ghcr.io/aquasecurity/trivy:0.76.2 config --skip-dirs /infra/.terraform --severity HIGH,CRITICAL /infra
 
       - name: SonarQube Analysis
-        if: secrets.SONAR_TOKEN != ''
+        if: ${{ secrets.SONAR_TOKEN != '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
@@ -145,17 +145,17 @@ jobs:
       - name: Build and push images with Trivy scanning
         run: |
           set -euo pipefail
-          
+
           echo "Building and scanning images..."
-          
+
           IMAGE_TAG="${GITHUB_SHA::12}"
-          
+
           # Build Frontend
           echo "=== Building frontend image ==="
           docker build -t "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" \
             -f frontend/Dockerfile .
           docker tag "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_FRONTEND:latest"
-          
+
           # Scan Frontend
           echo "=== Scanning frontend with Trivy ==="
           docker run --rm \
@@ -168,13 +168,13 @@ jobs:
             --format table \
             --output trivy-frontend.txt \
             "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" || true
-          
+
           # Build Backend
           echo "=== Building backend image ==="
           docker build -t "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" \
             -f backend/Dockerfile .
           docker tag "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_BACKEND:latest"
-          
+
           # Scan Backend
           echo "=== Scanning backend with Trivy ==="
           docker run --rm \
@@ -187,14 +187,14 @@ jobs:
             --format table \
             --output trivy-backend.txt \
             "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" || true
-          
+
           # Build Database (PostgreSQL)
           echo "=== Building database image ==="
           docker build -t "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" \
             -f database/Dockerfile \
             .
           docker tag "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_DATABASE:latest"
-          
+
           # Scan Database
           echo "=== Scanning database with Trivy ==="
           docker run --rm \
@@ -207,7 +207,7 @@ jobs:
             --format table \
             --output trivy-database.txt \
             "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" || true
-          
+
           # Push all images
           echo "=== Pushing images to ECR ==="
           docker push "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG"
@@ -216,7 +216,7 @@ jobs:
           docker push "$ECR_REGISTRY/$ECR_BACKEND:latest"
           docker push "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG"
           docker push "$ECR_REGISTRY/$ECR_DATABASE:latest"
-          
+
           echo "✓ All images built, scanned, and pushed successfully"
 
       - name: Upload Trivy scan reports
@@ -250,17 +250,17 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           set -euo pipefail
-          
+
           # Create images YAML for GitOps
           printf 'images:\n' > "$RUNNER_TEMP/images.yaml"
-          
+
           frontend_image="${ECR_REGISTRY}/${ECR_FRONTEND}:${IMAGE_TAG::12}"
           backend_image="${ECR_REGISTRY}/${ECR_BACKEND}:${IMAGE_TAG::12}"
           database_image="${ECR_REGISTRY}/${ECR_DATABASE}:${IMAGE_TAG::12}"
-          
+
           printf '  frontend: "%s"\n' "$frontend_image" >> "$RUNNER_TEMP/images.yaml"
           printf '  backend: "%s"\n' "$backend_image" >> "$RUNNER_TEMP/images.yaml"
           printf '  database: "%s"\n' "$database_image" >> "$RUNNER_TEMP/images.yaml"
-          
+
           echo "Image references:"
           cat "$RUNNER_TEMP/images.yaml"
