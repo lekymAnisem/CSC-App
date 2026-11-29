@@ -1,0 +1,32 @@
+region              = "ap-southeast-2"
+availability_zone   = "ap-southeast-2a"
+operator_cidr       = "203.0.113.10/32"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+k3s_version         = "v1.28.4+k3s1"
+confirm_free_tier   = false # Set true after checking eligibility and credits.
+enable_metrics_server = true
+
+# VPC settings
+vpc_cidr = "10.20.0.0/16"
+public_subnet_cidrs = ["10.20.1.0/24", "10.20.2.0/24"]
+environment = "production"
+
+# Instance settings
+instance_type = "m7i-flex.large"
+
+# ECR settings
+ecr_image_tag_mutability = "MUTABLE"
+ecr_scan_on_push         = true
+ecr_force_delete         = true
+
+# EKS settings
+eks_enabled                    = true
+eks_version                    = "1.36"
+eks_public_access_cidr_blocks  = ["0.0.0.0/0"]
+eks_node_instance_types        = ["m7i-flex.large"]
+eks_node_capacity_type         = "ON_DEMAND"
+eks_node_disk_size             = 20
+eks_node_min_size              = 1
+eks_node_desired_size          = 1
+eks_node_max_size              = 3
+eks_admin_role_arn             = "" # Set to IAM role ARN for EKS admin access

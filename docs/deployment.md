@@ -1,0 +1,59 @@
+# Deploy ExamDesk on one EC2 instance
+
+ExamDesk follows the WonderKids layout with infrastructure in `infra/terraform`, Kubernetes deployments and monitoring in `infra/helm`, and Grafana assets under `infra`. One K3s node hosts the frontend, NestJS backend, and PostgreSQL tiers. The worker and migration job reuse the backend image. Redis, SeaweedFS, ElasticMQ, ClamAV, Argo CD, Prometheus, Grafana, and Node Exporter run on the same node. Provide an external SMTP relay.
+
+This uses a single public subnet and an encrypted 30 GiB gp3 root volume. Terraform does not provision EKS, RDS, a managed load balancer, NAT, or a second EC2 instance. The node is a single failure domain. GitOps can restore deployment definitions and image versions, while data recovery needs backups.
+
+## Confirm AWS Free Tier coverage
+
+The Terraform module selects `m7i-flex.large` with 2 vCPUs and 8 GiB. AWS lists it as Free Tier–eligible for qualifying newer accounts. The legacy EC2 micro-instance benefit does not provide 8 GiB. Confirm your plan, credit balance, and time remaining. The instance, EBS storage, public IPv4, and transfer use credits or can accrue charges depending on the account. [EC2 Free Tier](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html) · [M7i specifications](https://aws.amazon.com/ec2/instance-types/m7i/) · [Public IPv4 pricing](https://aws.amazon.com/vpc/pricing/)
+
+```sh
+aws ec2 describe-instance-types --region ap-southeast-2 \
+  --filters Name=instance-type,Values=m7i-flex.large Name=free-tier-eligible,Values=true \
+  --query 'InstanceTypes[].[InstanceType,MemoryInfo.SizeInMiB]' --output table
+aws ec2 describe-instance-type-offerings --region ap-southeast-2 --location-type availability-zone \
+  --filters Name=instance-type,Values=m7i-flex.large --query 'InstanceTypeOfferings[].Location'
+```
+
+If the instance is unavailable or your Free Tier cannot cover it, stop before applying. The module has no smaller or paid fallback. Check billing before and after deploying. K3s, image pulls, and local storage share one disk, so monitor free space closely. The PVC sizes on the default `local-path` provisioner are requests, and the application data still shares the root filesystem.
+
+## Provision the node
+
+1. Copy `infra/terraform/terraform.tfvars.example` to `infra/terraform/terraform.tfvars`. Set the AZ, operator IP with `/32`, your public SSH key path, and a supported [K3s release tag](https://github.com/k3s-io/k3s/releases) with Traefik v3. Set `confirm_free_tier` after confirming coverage.
+2. Run `terraform -chdir=infra/terraform init`, `plan -out=examdesk.tfplan`, then `apply examdesk.tfplan` using the same `-chdir` option. Protect the resulting Terraform state. Retrieve the address with `terraform -chdir=infra/terraform output -raw public_ip`.
+3. Point an application hostname and an upload hostname at the instance IP. Use trusted TLS certificates for both names. DNS-01 certificate issuance works with the 443-only public ingress. Update DNS if the auto-assigned IPv4 changes after a stop and start.
+4. SSH as `ec2-user` using your SSH key. Check `sudo cloud-init status --wait` and `sudo k3s kubectl get nodes,pods -A`. K3s runs Traefik on the node and encrypts Kubernetes Secrets at rest. The security group exposes 443 to the configured clients and 22 to your operator IP. Keep the Kubernetes API private.
+
+For local Kubernetes administration, copy `/etc/rancher/k3s/k3s.yaml` securely, keep its file mode at 600, and forward API traffic over SSH with `ssh -N -L 16443:127.0.0.1:6443 ec2-user@NODE_IP`. Use `https://127.0.0.1:16443` in the copied kubeconfig. Keep the tunnel open while running `kubectl`.
+
+## GitHub Actions and Argo CD
+
+1. Push this project to your GitHub repository. Set its `TURNSTILE_SITE_KEY` Actions variable and configure the site key for your public application hostname. Add the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` Actions secrets for the ECR publisher. The workflow tests pull requests and main. Only a successful main run publishes the three separate ECR images and commits their tags and the matching chart to the `deploy` branch. Keep `main` protected and allow the release job to write the `deploy` branch.
+2. After the first release creates `deploy`, check out that branch. Copy `gitops/values.site.example.yaml` to `gitops/values.site.yaml` and set your two hostnames. Force-add only this non-secret deployment file using `git add -f gitops/values.site.yaml`, commit, and push to `deploy`. The workflow preserves it. The release-generated `gitops/values.release.yaml` is the source of the deployed image tags.
+3. Install a pinned, supported Argo CD release using the official non-HA install manifest. Access the UI through Kubernetes port forwarding, set a strong admin password, and configure read-only repository credentials if your repo is private. ECR repositories can remain private. If the node role cannot read ECR, create an image-pull Secret in the `examdesk` namespace with a read-only registry credential and set its name in `values.site.yaml`. [Argo CD installation](https://argo-cd.readthedocs.io/en/stable/getting_started/) · [Helm values from Git](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/)
+4. Set `TURNSTILE_SECRET`, `SMTP_URL`, `MAIL_FROM`, and the paths `APP_TLS_CERT`, `APP_TLS_KEY`, `OBJECTS_TLS_CERT`, `OBJECTS_TLS_KEY` in the operator environment. Run `gitops/bootstrap-secrets.sh` once against the intended cluster. Use percent-encoded SMTP credentials in the URL. The script generates database and Redis credentials, internal TLS, metrics authentication, and the Grafana admin password. Store only real gateway settings if enabling paid production events.
+5. Apply the Argo CD Application using your repository URL. The `envsubst` argument limits substitution to the repository variable and keeps the literal Argo CD values reference.
+
+```sh
+export EXAMDESK_REPO_URL=https://github.com/YOUR-OWNER/YOUR-REPO.git
+envsubst '${EXAMDESK_REPO_URL}' < gitops/application.template.yaml | kubectl apply -f -
+kubectl -n examdesk get deployments,statefulsets,pods,pvc
+```
+
+Argo CD creates storage and supporting services before running the Prisma migration and role seed job. It then deploys the frontend, API, worker, ingress, and monitoring. Confirm the Argo CD application is Synced and Healthy, then visit the app and check `/api/health/ready`. Portfolio sign-up skips verification by default. To require it, set `requireEmailVerification: true` in `gitops/values.site.yaml` and confirm SMTP delivery. For staff onboarding, register the operator account, request a verification link at `/account/resend` if needed, and enroll MFA. Then elevate the verified account with `kubectl -n examdesk exec deploy/backend -- node dist/src/bootstrap-admin.js operator@example.org`.
+
+Only the app and signed upload routes are public. The upload hostname routes PUT and CORS preflight requests to quarantine, and scanned files are read through the authorized API. PostgreSQL, Redis, SeaweedFS administration, Prometheus, Grafana, and Argo CD use private services. Redis and PostgreSQL clients verify internal TLS. The payments mock is disabled in the cluster.
+
+## Monitoring and recovery
+
+```sh
+kubectl -n examdesk port-forward svc/prometheus 9090:9090
+kubectl -n examdesk port-forward svc/grafana 3000:3000
+```
+
+Open Prometheus **Targets** and Grafana **ExamDesk Overview**. Grafana reads its initial admin password from the `examdesk-grafana` Secret. The dashboard includes request throughput, p95 latency, errors, slot capacity, admissions, outbox age, queue depth, retries, PostgreSQL connections, disk, CPU, and memory. Prometheus keeps up to seven days of metrics with a 1 GB retention target. The alert rules are viewable in Prometheus. [Monitoring files](../infra/grafana/README.md)
+
+Revert the relevant release commit on `deploy` to restore the prior chart and image digests. Check migration compatibility before rollback. Back up PostgreSQL and the private object data to a separate approved storage location. Use `kubectl -n examdesk exec database-0 -- pg_dump -U examdesk_owner -d examdesk -Fc > examdesk.dump` for a database export. Test restoring both data sets. Protect backups, Secret exports, and Terraform state. The local PVCs and single-node K3s datastore will not automatically follow a replacement instance. The root EBS volume is retained on termination and can continue incurring charges until removed.
+
+Plan to rotate internal and public certificates before they expire. Updating the internal CA requires replacing the TLS Secret and restarting PostgreSQL, Redis, the worker, and API together. The single node has no automatic failover. Use the [HPA and 100k–200k load-test runbook](../tests/performance/README.md) in isolated staging. Capacity at those volumes has not been measured on this 8 GiB deployment.

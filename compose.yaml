@@ -1,0 +1,129 @@
+name: examdesk
+x-api: &api
+  image: examdesk-backend:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  environment: &env
+    NODE_ENV: development
+    DATABASE_URL: ${DATABASE_URL:-postgresql://examdesk:examdesk-local@postgres:5432/examdesk}
+    REDIS_URL: redis://redis:6379
+    APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
+    AWS_REGION: ap-southeast-1
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-examdesk-local}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-examdesk-local-storage}
+    S3_ENDPOINT: http://storage:9000
+    S3_BROWSER_ENDPOINT: ${S3_BROWSER_ENDPOINT:-http://localhost:9000}
+    S3_QUARANTINE_BUCKET: examdesk-quarantine
+    S3_CLEAN_BUCKET: examdesk-clean
+    SQS_ENDPOINT: http://sqs:9324
+    SQS_QUEUE_URL: http://sqs:9324/000000000000/examdesk
+    SQS_DLQ_URL: http://sqs:9324/000000000000/examdesk-dead
+    SMTP_URL: smtp://mail:1025
+    REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-false}
+    CLAMAV_HOST: scanner
+    MOCK_PAYMENTS: ${MOCK_PAYMENTS:-true}
+    WAITING_ROOM: ${WAITING_ROOM:-false}
+    ADMISSIONS_PER_SECOND: ${ADMISSIONS_PER_SECOND:-5}
+    DEMO_PASSWORD: ${DEMO_PASSWORD:-LocalExamDesk2026!}
+services:
+  postgres:
+    image: examdesk-database:local
+    build:
+      context: .
+      dockerfile: database/Dockerfile
+    environment:
+      POSTGRES_USER: examdesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-examdesk-local}
+      POSTGRES_DB: examdesk
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U examdesk -d examdesk]
+      interval: 3s
+      timeout: 3s
+      retries: 35
+  redis:
+    image: redis:7.4-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    volumes: [redis:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  storage:
+    image: chrislusf/seaweedfs:4.55
+    command: [mini, -dir=/data, -s3.port=9000, "-s3.allowedOrigins=${APP_ORIGIN:-http://localhost:8080}", -master.telemetry=false, -webdav=false]
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-examdesk-local}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-examdesk-local-storage}
+      S3_BUCKET: examdesk-quarantine,examdesk-clean
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: [objects:/data]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:9333/cluster/status']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  sqs:
+    image: softwaremill/elasticmq-native:1.6.12
+    volumes: [./ops/local/elasticmq.conf:/opt/elasticmq.conf:ro]
+  mail:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:8025:8025"]
+  scanner:
+    image: clamav/clamav:stable
+    platform: linux/amd64
+    volumes: [signatures:/var/lib/clamav]
+  migrate:
+    <<: *api
+    command: [sh, -ec, '/app/node_modules/.bin/prisma migrate deploy && node dist/prisma/seed.js']
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    <<: *api
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      storage: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://localhost:3000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  worker:
+    <<: *api
+    command: [node, dist/src/worker.js]
+    depends_on:
+      api: {condition: service_healthy}
+      sqs: {condition: service_started}
+      scanner: {condition: service_started}
+      mail: {condition: service_started}
+  web:
+    image: examdesk-frontend:local
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports: ["127.0.0.1:${EXAMDESK_PORT:-8080}:8080"]
+    volumes: [./ops/local/nginx-proxy.conf:/etc/nginx/examdesk-proxy/default.conf:ro]
+    depends_on:
+      api: {condition: service_healthy}
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    volumes: [./ops/local/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["127.0.0.1:9090:9090"]
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:12.1.1
+    ports: ["127.0.0.1:3003:3000"]
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./ops/local/grafana:/etc/grafana/provisioning:ro
+      - ./infra/helm/examdesk/dashboards:/dashboards:ro
+volumes:
+  db:
+  redis:
+  objects:
+  signatures:
+  grafana:

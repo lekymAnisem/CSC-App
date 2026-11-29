@@ -1,0 +1,82 @@
+{{- $root := . }}
+{{- range $name, $port := dict "frontend" 8080 "backend" 3000 "worker" 3001 }}
+{{- $frontend := eq $name "frontend" }}
+{{- $worker := eq $name "worker" }}
+{{- $autoscaled := and (eq $name "backend") $root.Values.backendAutoscaling.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  {{- if $autoscaled }}
+  annotations:
+    examdesk.io/autoscaled: "true"
+  {{- end }}
+spec:
+  {{- if not $autoscaled }}
+  replicas: 1
+  {{- end }}
+  strategy:
+    type: {{ ternary "Recreate" "RollingUpdate" $worker }}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+      {{- if not $frontend }}
+      annotations:
+        checksum/config: {{ include (print $root.Template.BasePath "/configmap.yaml") $root | sha256sum }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "examdesk.pullSecret" $root | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ ternary 101 1000 $frontend }}
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: {{ $name }}
+          image: {{ required "Set the frontend and backend images" (ternary $root.Values.images.frontend $root.Values.images.backend $frontend) | quote }}
+          imagePullPolicy: IfNotPresent
+          {{- if $worker }}
+          command: [node, dist/src/worker.js]
+          {{- end }}
+          ports: [{name: http, containerPort: {{ $port }}}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          {{- if $frontend }}
+          env:
+            - name: EXAMDESK_OBJECT_ORIGIN
+              value: {{ printf "https://%s" $root.Values.objectsHost | quote }}
+          {{- else }}
+          envFrom:
+            - configMapRef: {name: examdesk-config}
+            - secretRef: {name: {{ $root.Values.runtimeSecret }}}
+          env:
+            {{- include "examdesk.commonEnvironment" $root | nindent 12 }}
+          volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+          {{- end }}
+          startupProbe:
+            httpGet: {path: {{ if $frontend }}/healthz{{ else if $worker }}/live{{ else }}/api/health/live{{ end }}, port: http}
+            periodSeconds: 5
+            failureThreshold: 20
+          readinessProbe:
+            httpGet: {path: {{ if $frontend }}/healthz{{ else if $worker }}/ready{{ else }}/api/health/ready{{ end }}, port: http}
+          livenessProbe:
+            httpGet: {path: {{ if $frontend }}/healthz{{ else if $worker }}/live{{ else }}/api/health/live{{ end }}, port: http}
+          {{- if $frontend }}
+          resources: {requests: {cpu: 25m, memory: 32Mi}, limits: {memory: 96Mi}}
+          {{- else if $worker }}
+          resources: {requests: {cpu: 75m, memory: 128Mi}, limits: {memory: 512Mi}}
+          {{- else }}
+          resources: {{ toYaml $root.Values.backendResources | nindent 12 }}
+          {{- end }}
+      {{- if not $frontend }}
+      volumes:
+        - name: trust
+          secret:
+            secretName: {{ $root.Values.internalTlsSecret }}
+            items: [{key: ca.crt, path: ca.crt}]
+      {{- end }}
+{{- end }}

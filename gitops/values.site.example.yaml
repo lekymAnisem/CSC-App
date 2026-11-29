@@ -1,0 +1,4 @@
+appHost: exams.example.org
+objectsHost: uploads.example.org
+# Set a pull secret name when the node role cannot read the private ECR registry.
+imagePullSecret: ""

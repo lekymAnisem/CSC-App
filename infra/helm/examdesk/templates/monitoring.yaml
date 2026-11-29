@@ -1,0 +1,98 @@
+{{- range $name, $settings := dict
+  "prometheus" (dict "image" .Values.prometheusImage "port" 9090 "storage" "2Gi" "memory" "512Mi")
+  "grafana" (dict "image" .Values.grafanaImage "port" 3000 "storage" "1Gi" "memory" "384Mi") }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $.Values.storageClass | quote }}
+  resources: {requests: {storage: {{ $settings.storage | quote }}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") $ | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: {{ ternary 65534 472 (eq $name "prometheus") }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $settings.image | quote }}
+          ports: [{name: http, containerPort: {{ $settings.port }}}]
+          {{- if eq $name "prometheus" }}
+          args: [--config.file=/config/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d, --storage.tsdb.retention.size=1GB]
+          {{- else }}
+          env:
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $.Values.grafanaSecret }}, key: admin-password}}
+          {{- end }}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: {{ $settings.memory }}}}
+          readinessProbe:
+            httpGet: {path: {{ ternary "/-/ready" "/api/health" (eq $name "prometheus") }}, port: http}
+          volumeMounts:
+            {{- if eq $name "prometheus" }}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: token, mountPath: /secrets, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+            {{- else }}
+            - {name: config, mountPath: /etc/grafana/provisioning/datasources/source.yaml, subPath: datasource.yaml, readOnly: true}
+            - {name: config, mountPath: /etc/grafana/provisioning/dashboards/provider.yaml, subPath: provider.yaml, readOnly: true}
+            - {name: config, mountPath: /dashboards/examdesk.json, subPath: examdesk.json, readOnly: true}
+            - {name: data, mountPath: /var/lib/grafana}
+            {{- end }}
+      volumes:
+        - {name: config, configMap: {name: examdesk-{{ $name }}}}
+        - {name: data, persistentVolumeClaim: {claimName: {{ $name }}-data}}
+        {{- if eq $name "prometheus" }}
+        - name: token
+          secret:
+            secretName: {{ $.Values.runtimeSecret }}
+            items: [{key: METRICS_TOKEN, path: METRICS_TOKEN}]
+        {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+spec:
+  selector:
+    matchLabels: {app: node-exporter}
+  template:
+    metadata:
+      labels: {app: node-exporter}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: exporter
+          image: {{ .Values.nodeExporterImage | quote }}
+          args:
+            - --path.rootfs=/host
+            - --path.procfs=/host/proc
+            - --path.sysfs=/host/sys
+            - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/rancher)(/|$)
+          ports: [{name: http, containerPort: 9100}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 96Mi}}
+          volumeMounts: [{name: host, mountPath: /host, readOnly: true, mountPropagation: HostToContainer}]
+      volumes:
+        - {name: host, hostPath: {path: /, type: Directory}}

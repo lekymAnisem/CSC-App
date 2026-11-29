@@ -1,0 +1,5 @@
+apiVersion: v2
+name: examdesk
+type: application
+version: 0.2.0
+description: ExamDesk on one K3s node

@@ -1,0 +1,34 @@
+{{- range $target, $source := dict
+  "database" (list "backend" "worker" "migrate")
+  "redis" (list "backend" "worker")
+  "queue" (list "worker")
+  "scanner" (list "worker")
+  "prometheus" (list "grafana")
+  "node-exporter" (list "prometheus") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-{{ $target }}-clients
+spec:
+  podSelector: {matchLabels: {app: {{ $target }}}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions: [{key: app, operator: In, values: {{ $source | toJson }}}]
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-storage-clients
+spec:
+  podSelector: {matchLabels: {app: storage}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [backend, worker]}]}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{port: 9000, protocol: TCP}]

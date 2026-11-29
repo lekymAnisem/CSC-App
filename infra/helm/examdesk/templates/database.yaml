@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  serviceName: database
+  replicas: 1
+  selector:
+    matchLabels: {app: database}
+  template:
+    metadata:
+      labels: {app: database}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "examdesk.pullSecret" . | nindent 6 }}
+      initContainers:
+        - name: tls-permissions
+          image: {{ required "Set the database image" .Values.images.database | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [sh, -ec, 'cp /source/tls.crt /source/tls.key /tls/ && chown postgres:postgres /tls/tls.* && chmod 600 /tls/tls.key']
+          volumeMounts:
+            - {name: internal-source, mountPath: /source, readOnly: true}
+            - {name: postgres-tls, mountPath: /tls}
+          resources: {requests: {cpu: 5m, memory: 16Mi}, limits: {cpu: 100m, memory: 64Mi}}
+      containers:
+        - name: postgres
+          image: {{ required "Set the database image" .Values.images.database | quote }}
+          imagePullPolicy: IfNotPresent
+          args: [postgres, -c, ssl=on, -c, ssl_cert_file=/tls/tls.crt, -c, ssl_key_file=/tls/tls.key, -c, hba_file=/etc/examdesk/pg_hba.conf, -c, max_connections=40, -c, shared_buffers=128MB]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: POSTGRES_PASSWORD}}
+            - name: APP_DATABASE_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: APP_DATABASE_PASSWORD}}
+            - {name: POSTGRES_USER, value: examdesk_owner}
+            - {name: POSTGRES_DB, value: examdesk}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{name: postgres, containerPort: 5432}]
+          startupProbe:
+            exec: {command: [pg_isready, -h, "127.0.0.1", -U, examdesk_owner, -d, examdesk]}
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            exec: {command: [pg_isready, -h, "127.0.0.1", -U, examdesk_owner, -d, examdesk]}
+            periodSeconds: 5
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 768Mi}}
+          volumeMounts:
+            - {name: postgres, mountPath: /var/lib/postgresql/data}
+            - {name: postgres-tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - {name: internal-source, secret: {secretName: {{ .Values.internalTlsSecret }}}}
+        - {name: postgres-tls, emptyDir: {medium: Memory}}
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.storageClass | quote }}
+        resources: {requests: {storage: {{ .Values.databaseStorage | quote }}}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: examdesk-migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels: {app: migrate}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- include "examdesk.pullSecret" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ required "Set the backend image" .Values.images.backend | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [sh, -ec, '/app/node_modules/.bin/prisma migrate deploy && node dist/prisma/seed.js']
+          env:
+            {{- include "examdesk.commonEnvironment" . | nindent 12 }}
+            - {name: XDG_CACHE_HOME, value: /tmp}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: MIGRATION_DATABASE_URL}}
+          volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 384Mi}}
+      volumes:
+        - name: trust
+          secret:
+            secretName: {{ .Values.internalTlsSecret }}
+            items: [{key: ca.crt, path: ca.crt}]

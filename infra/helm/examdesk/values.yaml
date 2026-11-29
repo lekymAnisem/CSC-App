@@ -1,0 +1,40 @@
+images:
+  frontend: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-frontend:latest
+  backend: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-backend:latest
+  database: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-database:latest
+imagePullSecret: ""
+appHost: ""
+objectsHost: ""
+appTlsSecret: examdesk-web-tls
+objectsTlsSecret: examdesk-objects-tls
+internalTlsSecret: examdesk-internal-tls
+runtimeSecret: examdesk-runtime
+databaseSecret: examdesk-db
+grafanaSecret: examdesk-grafana
+storageClass: local-path
+admissionsPerSecond: 5
+requireEmailVerification: false
+databaseStorage: 4Gi
+objectStorage: 5Gi
+scanImage: clamav/clamav:stable
+redisImage: redis:7.4-alpine
+storageImage: chrislusf/seaweedfs:4.55
+queueImage: softwaremill/elasticmq-native:1.6.12
+prometheusImage: prom/prometheus:v3.5.0
+grafanaImage: grafana/grafana:12.1.1
+nodeExporterImage: prom/node-exporter:v1.9.1
+
+backendAutoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilization: 70
+backendResources:
+  requests:
+    cpu: 250m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+loadTesting:
+  enabled: false

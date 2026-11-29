@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: examdesk-prometheus
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 30s
+      scrape_timeout: 7s
+      evaluation_interval: 30s
+    rule_files: [/config/rules.yml]
+    scrape_configs:
+      - job_name: examdesk-backend
+        metrics_path: /api/metrics
+        authorization: {credentials_file: /secrets/METRICS_TOKEN}
+        dns_sd_configs:
+          - names: ['backend-metrics.{{ .Release.Namespace }}.svc.cluster.local']
+            type: A
+            port: 3000
+            refresh_interval: 15s
+      - job_name: examdesk-worker
+        authorization: {credentials_file: /secrets/METRICS_TOKEN}
+        static_configs: [{targets: ['worker:3001']}]
+      - job_name: examdesk-node
+        static_configs: [{targets: ['node-exporter:9100']}]
+      - job_name: prometheus
+        static_configs: [{targets: ['localhost:9090']}]
+  rules.yml: |
+    groups:
+      - name: examdesk
+        rules:
+          - alert: ExamDeskScrapeUnreachable
+            expr: up{job=~"examdesk-.*"} == 0 or absent(up{job="examdesk-backend"})
+            for: 3m
+            labels: {severity: critical}
+            annotations: {summary: An ExamDesk monitoring target is unreachable}
+          - alert: ExamDeskDependencyUnavailable
+            expr: examdesk_dependency_up == 0 or examdesk_worker_loop_up == 0
+            for: 3m
+            labels: {severity: critical}
+            annotations: {summary: An application dependency or worker is unavailable}
+          - alert: ExamDeskSlowBackgroundWork
+            expr: examdesk_outbox_oldest_seconds > 300
+            for: 5m
+            labels: {severity: warning}
+            annotations: {summary: An unfinished background job is more than five minutes old}
+          - alert: ExamDeskDeadLetters
+            expr: examdesk_queue_messages{queue="dead",state="visible"} > 0
+            for: 2m
+            labels: {severity: warning}
+            annotations: {summary: The ExamDesk dead-letter queue needs review}
+          - alert: ExamDeskLowDiskSpace
+            expr: node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+            for: 5m
+            labels: {severity: warning}
+            annotations: {summary: The EC2 root filesystem has less than 15 percent free}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: examdesk-grafana
+data:
+  datasource.yaml: |
+    apiVersion: 1
+    datasources:
+      - {name: ExamDesk Prometheus, type: prometheus, uid: examdesk-prom, access: proxy, url: 'http://prometheus:9090', isDefault: true, editable: false}
+  provider.yaml: |
+    apiVersion: 1
+    providers:
+      - name: ExamDesk
+        folder: ExamDesk
+        type: file
+        options: {path: /dashboards}
+  examdesk.json: |
+    {{- .Files.Get "dashboards/examdesk.json" | nindent 4 }}

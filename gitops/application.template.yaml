@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: examdesk
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: ${EXAMDESK_REPO_URL}
+      targetRevision: deploy
+      path: infra/helm/examdesk
+      helm:
+        valueFiles:
+          - $release/gitops/values.release.yaml
+          - $release/gitops/values.site.yaml
+    - repoURL: ${EXAMDESK_REPO_URL}
+      targetRevision: deploy
+      ref: release
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: examdesk
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: backend
+      jqPathExpressions:
+        - 'select(.metadata.annotations["examdesk.io/autoscaled"] == "true").spec.replicas'
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 3

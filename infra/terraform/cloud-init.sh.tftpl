@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+install -d -m 0755 /etc/rancher/k3s
+cat >/etc/rancher/k3s/config.yaml <<'CONFIG'
+write-kubeconfig-mode: "0600"
+secrets-encryption: true
+%{ if !enable_metrics_server ~}
+disable:
+  - metrics-server
+%{ endif ~}
+kubelet-arg:
+  - container-log-max-size=10Mi
+  - container-log-max-files=3
+CONFIG
+curl --fail --silent --show-error --location --retry 5 https://get.k3s.io -o /run/examdesk-k3s-install.sh
+INSTALL_K3S_VERSION='${k3s_version}' INSTALL_K3S_EXEC=server sh /run/examdesk-k3s-install.sh

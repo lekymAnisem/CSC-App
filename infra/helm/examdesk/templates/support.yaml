@@ -1,0 +1,72 @@
+{{- $root := . }}
+{{- range $name, $cfg := dict
+  "redis" (dict "image" .Values.redisImage "port" 6379 "size" "1Gi" "requests" "64Mi" "limit" "256Mi")
+  "storage" (dict "image" .Values.storageImage "port" 9000 "size" .Values.objectStorage "requests" "128Mi" "limit" "512Mi")
+  "queue" (dict "image" .Values.queueImage "port" 9324 "size" "1Gi" "requests" "64Mi" "limit" "384Mi")
+  "scanner" (dict "image" .Values.scanImage "port" 3310 "size" "1Gi" "requests" "1024Mi" "limit" "2048Mi") }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-data
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $root.Values.storageClass | quote }}
+  resources: {requests: {storage: {{ $cfg.size | quote }}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: {{ $name }}
+          image: {{ $cfg.image | quote }}
+          {{- if eq $name "redis" }}
+          args: [redis-server, --port, "0", --tls-port, "6379", --tls-cert-file, /tls/tls.crt, --tls-key-file, /tls/tls.key, --tls-ca-cert-file, /tls/ca.crt, --tls-auth-clients, "no", --appendonly, "yes", --requirepass, "$(REDIS_PASSWORD)", --maxmemory, 128mb, --maxmemory-policy, noeviction]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $root.Values.runtimeSecret }}, key: REDIS_PASSWORD}}
+          {{- else if eq $name "storage" }}
+          args: [mini, -dir=/data, -s3.port=9000, {{ printf "-s3.allowedOrigins=https://%s" $root.Values.appHost | quote }}, -master.telemetry=false, -webdav=false]
+          env:
+            - {name: S3_BUCKET, value: "examdesk-quarantine,examdesk-clean"}
+            {{- range $key := list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" }}
+            - name: {{ $key }}
+              valueFrom: {secretKeyRef: {name: {{ $root.Values.runtimeSecret }}, key: {{ $key }}}}
+            {{- end }}
+          {{- end }}
+          ports: [{name: service, containerPort: {{ $cfg.port }}}]
+          startupProbe: {tcpSocket: {port: service}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {tcpSocket: {port: service}, periodSeconds: 10}
+          resources: {requests: {cpu: 50m, memory: {{ $cfg.requests }}}, limits: {memory: {{ $cfg.limit }}}}
+          volumeMounts:
+            - name: data
+              mountPath: {{ ternary "/var/lib/clamav" "/data" (eq $name "scanner") }}
+            {{- if eq $name "redis" }}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- else if eq $name "queue" }}
+            - {name: config, mountPath: /opt/elasticmq.conf, subPath: elasticmq.conf, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: {{ $name }}-data}}
+        {{- if eq $name "redis" }}
+        - {name: tls, secret: {secretName: {{ $root.Values.internalTlsSecret }}}}
+        {{- else if eq $name "queue" }}
+        - {name: config, configMap: {name: examdesk-queue}}
+        {{- end }}
+{{- end }}

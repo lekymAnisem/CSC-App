@@ -1,0 +1,6 @@
+{
+  "name":"@cse/frontend","private":true,"type":"module",
+  "scripts":{"build":"tsc --noEmit && vite build","lint":"tsc --noEmit","dev":"vite --host 0.0.0.0","test:e2e":"playwright test"},
+  "dependencies":{"@radix-ui/react-slot":"^1.2.3","@tailwindcss/vite":"^4.1.0","class-variance-authority":"^0.7.1","clsx":"^2.1.1","lucide-react":"^0.548.0","react":"^19.2.0","react-dom":"^19.2.0","react-router-dom":"^7.9.0","tailwind-merge":"^3.3.1","tailwindcss":"^4.1.0","@fontsource-variable/inter":"^5.2.0","@fontsource-variable/manrope":"^5.2.0"},
+  "devDependencies":{"@playwright/test":"^1.56.0","@types/react":"^19.2.0","@types/react-dom":"^19.2.0","@vitejs/plugin-react":"^5.1.0","typescript":"~5.9.3","vite":"^7.2.0"}
+}

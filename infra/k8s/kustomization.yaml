@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: examdesk
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.yaml
+  - database.yaml
+  - redis.yaml
+  - migrate-job.yaml
+  - backend.yaml
+  - frontend.yaml
+  - ingress.yaml
+images:
+  - name: examdesk-frontend
+    newName: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-frontend
+    newTag: latest
+  - name: examdesk-backend
+    newName: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-backend
+    newTag: latest
+  - name: examdesk-database
+    newName: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-database
+    newTag: latest

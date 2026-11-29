@@ -1,0 +1,6 @@
+images:
+  frontend: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-frontend:ci
+  backend: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-backend:ci
+  database: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-database:ci
+appHost: exams.example.org
+objectsHost: uploads.example.org

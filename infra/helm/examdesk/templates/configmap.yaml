@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: examdesk-config
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  AWS_REGION: ap-southeast-2
+  S3_ENDPOINT: http://storage:9000
+  S3_BROWSER_ENDPOINT: {{ printf "https://%s" (required "Set objectsHost" .Values.objectsHost) | quote }}
+  SQS_ENDPOINT: http://queue:9324
+  SQS_QUEUE_URL: http://queue:9324/000000000000/examdesk
+  SQS_DLQ_URL: http://queue:9324/000000000000/examdesk-dead
+  CLAMAV_HOST: scanner
+  WAITING_ROOM: "true"
+  ADMISSIONS_PER_SECOND: {{ .Values.admissionsPerSecond | quote }}
+  TRUST_PROXY_HOPS: "1"
+  DATABASE_POOL_SIZE: "6"
+  MOCK_PAYMENTS: "false"
+  ALLOW_SYNTHETIC_LOAD_FIXTURES: {{ .Values.loadTesting.enabled | quote }}
+  REQUIRE_EMAIL_VERIFICATION: {{ .Values.requireEmailVerification | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: examdesk-queue
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  elasticmq.conf: |
+    include classpath("application.conf")
+    node-address {
+      host = "*"
+      port = 9324
+    }
+    rest-sqs {
+      bind-port = 9324
+      bind-hostname = "0.0.0.0"
+    }
+    aws.region = ap-southeast-2
+    messages-storage {
+      enabled = true
+      uri = "jdbc:h2:/data/elasticmq"
+    }
+    queues {
+      examdesk-dead {}
+      examdesk {
+        defaultVisibilityTimeout = 120 seconds
+        deadLettersQueue {
+          name = "examdesk-dead"
+          maxReceiveCount = 8
+        }
+      }
+    }
