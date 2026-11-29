@@ -1,0 +1,51 @@
+# Ignore compiled output
+dist/
+backend/dist/
+frontend/dist/
+
+# Ignore logs
+*.log
+
+# Ignore coverage reports
+coverage/
+*.lcov
+
+# Ignore local environment files
+.env
+.env.local
+.env.*.local
+*.local
+
+# Ignore IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Ignore OS files
+.DS_Store
+Thumbs.db
+
+# Ignore vendor directories
+node_modules/
+
+# Ignore Terraform state
+.terraform/
+*.tfstate
+*.tfstate.backup
+
+# Ignore package lock files (large, potential false positives)
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Ignore build artifacts
+build/
+out/
+.cache/
+.tmp/
+
+# Ignore generated files
+infra/terraform/.terraform/
+infra/helm/**/Chart.lock

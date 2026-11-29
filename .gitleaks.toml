@@ -1,0 +1,63 @@
+# Gitleaks configuration for CSC App
+# Extends the default gitleaks rules
+
+title = "csc-app-gitleaks-config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+paths = [
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  ".tfvars.example",
+  "docs/",
+  "tests/",
+  ".github/",
+  "node_modules/",
+  ".env",
+  "dist/",
+  "backend/dist/",
+  "frontend/dist/"
+]
+words = [
+  "LocalExamDesk2026!",
+  "LocalSecret2026",
+  "Integration-only-ExamDesk123!"
+]
+
+[[rules]]
+description = "AWS Access Key ID"
+id = "aws-access-key-id"
+regex = '''(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}'''
+tags = ["key", "AWS"]
+entropy = 3.5
+
+[[rules]]
+description = "PostgreSQL Connection String"
+id = "postgres-connection-string"
+regex = '''postgres(ql)?://[^:]+:[^@]+@/\\w+'''
+tags = ["database", "connection-string"]
+entropy = 3.5
+
+[[rules]]
+description = "JWT Secret"
+id = "jwt-secret"
+regex = '''(?i)(jwt|token)(.{0,20})?['\"]([a-zA-Z0-9\\-_=]{32,})['\"]'''
+tags = ["secret", "jwt"]
+entropy = 3.5
+
+[[rules]]
+description = "Generic API Key"
+id = "generic-api-key"
+regex = '''(?i)(api[_-]?key|apikey|secret[_-]?key)(.{0,20})?['\"][a-zA-Z0-9\\-_]{32,}['\"]'''
+tags = ["key", "api"]
+entropy = 3.0
+
+[[rules]]
+id = "ignore-example-keys"
+description = "Ignore example/placeholder keys"
+regex = '''(?i)(example|placeholder|test|dummy|fake|sample)(.{0,20})?['\"][a-zA-Z0-9\\-_]{16,}['\"]'''
+tags = ["ignore"]
+allow = true
