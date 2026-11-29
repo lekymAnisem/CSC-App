@@ -11,6 +11,45 @@ resources:
   - backend.yaml
   - frontend.yaml
   - ingress.yaml
+replacements:
+  - source:
+      kind: ConfigMap
+      name: examdesk-config
+      fieldPath: data.APP_ORIGIN
+      options:
+        delimiter: /
+        index: 2
+    targets:
+      - select:
+          kind: Ingress
+          name: examdesk
+        fieldPaths:
+          - spec.rules.0.host
+  - source:
+      kind: ConfigMap
+      name: examdesk-config
+      fieldPath: data.APP_ORIGIN
+    targets:
+      - select:
+          kind: Deployment
+          name: backend
+        fieldPaths:
+          - spec.template.metadata.annotations.[examdesk.io/app-origin]
+        options:
+          create: true
+  - source:
+      kind: ConfigMap
+      name: examdesk-config
+      fieldPath: data.SKIP_DOCUMENT_UPLOADS
+    targets:
+      - select:
+          kind: Deployment
+          name: backend
+        fieldPaths:
+          - spec.template.metadata.annotations.[examdesk.io/skip-document-uploads]
+        options:
+          delimiter: "="
+          index: 1
 images:
   - name: examdesk-frontend
     newName: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/examdesk-production-frontend

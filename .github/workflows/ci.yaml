@@ -27,7 +27,7 @@ jobs:
       # CHECKOUT SOURCE CODE
       # ==========================================
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -35,18 +35,18 @@ jobs:
       # SETUP TOOLS
       # ==========================================
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: ${{ env.NODE_CACHE }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_wrapper: false
 
       - name: Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5
 
       # ==========================================
       # GITLEAKS SECRET SCANNING
@@ -173,7 +173,7 @@ jobs:
       # ==========================================
       - name: Upload Security Reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: source-security-reports
           path: reports/*.txt
@@ -201,14 +201,14 @@ jobs:
       ECR_FRONTEND: cscapp-production-frontend
       ECR_BACKEND: cscapp-production-backend
       ECR_DATABASE: cscapp-production-database
-      TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+      TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY || secrets.TURNSTILE_SITE_KEY }}
 
     steps:
       # ==========================================
       # CHECKOUT SOURCE CODE
       # ==========================================
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -216,7 +216,7 @@ jobs:
       # CONFIGURE AWS CREDENTIALS
       # ==========================================
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-region: ${{ env.AWS_REGION }}
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -250,7 +250,7 @@ jobs:
               aws ecr create-repository \
                 --repository-name "$repository" \
                 --image-scanning-configuration scanOnPush=true \
-                --image-tag-mutability MUTABLE \
+                --image-tag-mutability IMMUTABLE \
                 >/dev/null
 
             fi
@@ -271,7 +271,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/reports"
           mkdir -p "$HOME/.cache/trivy"
 
-          echo "IMAGE_TAG=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=${GITHUB_SHA::12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
       # ==========================================
       # BUILD FRONTEND IMAGE
@@ -281,7 +281,7 @@ jobs:
           set -euo pipefail
 
           docker build \
-            --build-arg TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" \
+            --build-arg VITE_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" \
             -t "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" \
             -f frontend/Dockerfile \
             .
@@ -375,30 +375,12 @@ jobs:
       # ==========================================
       - name: Upload Trivy Image Reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: container-security-reports
           path: reports/trivy-*.txt
           retention-days: 14
           if-no-files-found: warn
-
-      # ==========================================
-      # TAG APPROVED IMAGES
-      # ==========================================
-      - name: Tag Docker Images
-        run: |
-          set -euo pipefail
-
-          for repository in \
-            "$ECR_FRONTEND" \
-            "$ECR_BACKEND" \
-            "$ECR_DATABASE"; do
-
-            docker tag \
-              "$ECR_REGISTRY/$repository:$IMAGE_TAG" \
-              "$ECR_REGISTRY/$repository:latest"
-
-          done
 
       # ==========================================
       # PUSH APPROVED IMAGES TO AWS ECR
@@ -415,9 +397,6 @@ jobs:
             echo "Pushing $repository:$IMAGE_TAG"
 
             docker push "$ECR_REGISTRY/$repository:$IMAGE_TAG"
-
-            docker push "$ECR_REGISTRY/$repository:latest"
-
           done
 
           echo "All approved images pushed successfully."
@@ -441,7 +420,7 @@ jobs:
           cat "$GITHUB_WORKSPACE/release/images.yaml"
 
       - name: Upload GitOps Release Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: gitops-release-${{ env.IMAGE_TAG }}
           path: release/images.yaml

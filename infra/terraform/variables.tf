@@ -73,12 +73,6 @@ variable "enable_metrics_server" {
   default     = true
 }
 
-variable "ecr_image_tag_mutability" {
-  description = "ECR image tag mutability: MUTABLE or IMMUTABLE"
-  type        = string
-  default     = "MUTABLE"
-}
-
 variable "ecr_scan_on_push" {
   description = "Whether to scan ECR images on push"
   type        = bool
@@ -107,12 +101,10 @@ variable "eks_version" {
   description = "EKS Kubernetes version"
   type        = string
   default     = "1.36"
-}
-
-variable "eks_public_access_cidr_blocks" {
-  description = "CIDR blocks allowed to reach the public EKS API endpoint"
-  type        = list(string)
-  default     = ["0.0.0.0/0"]
+  validation {
+    condition     = can(regex("^1\\.[0-9]+$", var.eks_version)) && try(tonumber(split(".", var.eks_version)[1]) >= 28, false)
+    error_message = "Use EKS Kubernetes 1.28 or later for default KMS envelope encryption."
+  }
 }
 
 variable "eks_node_instance_types" {

@@ -18,6 +18,7 @@ data:
   DATABASE_POOL_SIZE: "6"
   MOCK_PAYMENTS: "false"
   ALLOW_SYNTHETIC_LOAD_FIXTURES: {{ .Values.loadTesting.enabled | quote }}
+  SKIP_DOCUMENT_UPLOADS: {{ .Values.loadTesting.skipDocumentUploads | quote }}
   REQUIRE_EMAIL_VERIFICATION: {{ .Values.requireEmailVerification | quote }}
 ---
 apiVersion: v1

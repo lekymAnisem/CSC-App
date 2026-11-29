@@ -96,6 +96,7 @@ export type Application = {
   schedule: Schedule;
   details: Record<string, unknown>;
   documents: Doc[];
+  documentUploadsEnabled?: boolean;
   history: History[];
   payments: Payment[];
   submittedAt: string | null;

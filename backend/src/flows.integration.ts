@@ -227,6 +227,56 @@ test(
         },
       );
       await t.test(
+        'load-test mode accepts a draft with a required unfinished upload',
+        async (scenario) => {
+          const previous = process.env.SKIP_DOCUMENT_UPLOADS;
+          scenario.after(() => {
+            if (previous === undefined) delete process.env.SKIP_DOCUMENT_UPLOADS;
+            else process.env.SKIP_DOCUMENT_UPLOADS = previous;
+          });
+          process.env.SKIP_DOCUMENT_UPLOADS = 'false';
+          const event = await schedule();
+          const draftId = await draft(a.cookie, event.id);
+          const requirement = await db.requirement.create({
+            data: {
+              examId: event.examId,
+              kind: 'PHOTO',
+              label: 'Photograph',
+              mimeTypes: ['image/png'],
+              maxBytes: 4000,
+            },
+          });
+          const upload = () =>
+            browser(
+              '/documents/upload',
+              'POST',
+              {
+                applicationId: draftId,
+                requirementId: requirement.id,
+                name: 'test.png',
+                mime: 'image/png',
+                bytes: 68,
+              },
+              a.cookie,
+            );
+          const details = () =>
+            browser('/applications/' + draftId, 'GET', undefined, a.cookie);
+          assert.equal((await details()).body.documentUploadsEnabled, true);
+          assert.equal((await upload()).status, 201);
+          const key = id();
+          assert.equal((await submit(draftId, a.cookie, key)).status, 422);
+          process.env.SKIP_DOCUMENT_UPLOADS = 'true';
+          assert.equal((await details()).body.documentUploadsEnabled, false);
+          assert.equal((await upload()).status, 403);
+          assert.equal((await submit(draftId, a.cookie, key)).status, 201);
+          assert.equal((await details()).body.documents[0].status, 'UPLOADING');
+          assert.ok(
+            (await db.application.findUniqueOrThrow({ where: { id: draftId } }))
+              .submittedAt,
+          );
+        },
+      );
+      await t.test(
         'concurrent last-slot requests commit exactly one application and replay it',
         async () => {
           const event = await schedule();

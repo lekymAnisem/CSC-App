@@ -15,11 +15,16 @@ spec:
     spec:
       automountServiceAccountToken: false
       {{- include "examdesk.pullSecret" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
       initContainers:
         - name: tls-permissions
           image: {{ required "Set the database image" .Values.images.database | quote }}
           imagePullPolicy: IfNotPresent
-          command: [sh, -ec, 'cp /source/tls.crt /source/tls.key /tls/ && chown postgres:postgres /tls/tls.* && chmod 600 /tls/tls.key']
+          command: [sh, -ec, 'umask 077 && cp /source/tls.crt /source/tls.key /tls/ && chmod 600 /tls/tls.key']
           volumeMounts:
             - {name: internal-source, mountPath: /source, readOnly: true}
             - {name: postgres-tls, mountPath: /tls}

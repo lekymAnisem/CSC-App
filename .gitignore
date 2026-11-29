@@ -8,6 +8,7 @@ test-results/
 .terraform/
 *.tfstate*
 *.tfplan
+/infra/terraform/tfplan
 coverage/
 fixtures.json
 rendered-ci.yaml

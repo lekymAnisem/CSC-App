@@ -20,6 +20,7 @@ import {
   Current,
   audit,
   db,
+  documentUploadsEnabled,
   lockApplication,
   notify,
   parse,
@@ -293,7 +294,7 @@ export class ApplicationsController {
       include: applicantView,
     });
     if (!app) throw new NotFoundException();
-    return app;
+    return { ...app, documentUploadsEnabled: documentUploadsEnabled() };
   }
   @Post()
   @JsonBody(draftInput)
@@ -520,22 +521,24 @@ export class ApplicationsController {
           throw new UnprocessableEntityException(
             'Answer all eligibility questions',
           );
-        const documents = latestDocuments(app.documents);
-        if (
-          app.exam.requirements.some(
-            (req) =>
-              req.required &&
-              !documents.some(
-                (doc) =>
-                  doc.requirementId === req.id &&
-                  ['CLEAN', 'VERIFIED'].includes(doc.status),
-              ),
-          ) ||
-          documents.some((doc) => !['CLEAN', 'VERIFIED'].includes(doc.status))
-        )
-          throw new UnprocessableEntityException(
-            'Finish uploading requirements and wait for document checks',
-          );
+        if (documentUploadsEnabled()) {
+          const documents = latestDocuments(app.documents);
+          if (
+            app.exam.requirements.some(
+              (req) =>
+                req.required &&
+                !documents.some(
+                  (doc) =>
+                    doc.requirementId === req.id &&
+                    ['CLEAN', 'VERIFIED'].includes(doc.status),
+                ),
+            ) ||
+            documents.some((doc) => !['CLEAN', 'VERIFIED'].includes(doc.status))
+          )
+            throw new UnprocessableEntityException(
+              'Finish uploading requirements and wait for document checks',
+            );
+        }
         if (app.status === 'DRAFT') {
           const allocated =
             await tx.$executeRaw`UPDATE "Inventory" SET allocated=allocated+1 WHERE "scheduleId"=${app.scheduleId}::uuid AND allocated<capacity`;

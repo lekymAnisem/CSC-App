@@ -16,7 +16,10 @@ backendAutoscaling:
   targetCPUUtilization: 70
 loadTesting:
   enabled: true
+  skipDocumentUploads: true
 ```
+
+The fixture generator already creates an exam with zero document requirements. The optional `skipDocumentUploads` flag also removes the upload step and document checks from other exams on the staging deployment, including drafts with unfinished uploads. Use it only with synthetic data. For Compose, set `SKIP_DOCUMENT_UPLOADS=true` in `.env` and recreate the API container. Both deployment defaults keep uploads enabled.
 
 Reapply the updated Argo CD Application definition if the application already exists, so Argo CD lets HPA manage the replica count. The backend requests 250 millicores per replica. The initial CPU target of 70% corresponds to 175 millicores per replica. Start with a ceiling of two replicas and inspect allocatable CPU, memory, and PostgreSQL connections before adjusting it. HPA creates backend Pods within the existing node's capacity. PostgreSQL, Redis, the worker, and monitoring still share that node. More EC2 capacity needs a separate node-scaling design. [Kubernetes HPA](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/) · [Kubernetes node autoscaling](https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/)
 

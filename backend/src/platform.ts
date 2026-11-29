@@ -21,6 +21,9 @@ import { z } from 'zod';
 
 export const production = process.env.NODE_ENV === 'production';
 export const emailVerificationRequired = () => false;
+export const documentUploadsEnabled = () =>
+  process.env.SKIP_DOCUMENT_UPLOADS !== 'true' ||
+  (production && process.env.ALLOW_SYNTHETIC_LOAD_FIXTURES !== 'true');
 export function env(key: string, fallback?: string): string {
   const value = process.env[key] || fallback;
   if (!value) throw new Error(`Missing configuration: ${key}`);

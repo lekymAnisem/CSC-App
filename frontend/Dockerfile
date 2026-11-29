@@ -13,4 +13,5 @@ FROM nginxinc/nginx-unprivileged:stable-alpine
 ENV EXAMDESK_OBJECT_ORIGIN=""
 COPY ops/local/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/frontend/dist/ /usr/share/nginx/html/
+USER 101
 EXPOSE 8080

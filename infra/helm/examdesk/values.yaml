@@ -38,3 +38,4 @@ backendResources:
 
 loadTesting:
   enabled: false
+  skipDocumentUploads: false

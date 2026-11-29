@@ -17,6 +17,7 @@ import {
   Permission,
   audit,
   db,
+  documentUploadsEnabled,
   lockApplication,
   parse,
   regionFilter,
@@ -69,10 +70,11 @@ async function review(
     });
     if (!app)
       throw new NotFoundException('Application is unavailable for review');
-    const docs = latestDocuments(app.documents);
     if (data.status === 'APPROVED') {
+      const docs = latestDocuments(app.documents);
       if (
-        app.exam.requirements.some(
+        documentUploadsEnabled() &&
+        (app.exam.requirements.some(
           (req) =>
             req.required &&
             !docs.some(
@@ -80,7 +82,7 @@ async function review(
                 doc.requirementId === req.id && doc.status === 'VERIFIED',
             ),
         ) ||
-        docs.some((doc) => doc.status !== 'VERIFIED')
+          docs.some((doc) => doc.status !== 'VERIFIED'))
       )
         throw new ConflictException(
           'Verify every uploaded requirement before approval',

@@ -2,6 +2,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -26,6 +27,7 @@ import {
   Current,
   audit,
   db,
+  documentUploadsEnabled,
   env,
   lockApplication,
   parse,
@@ -175,6 +177,10 @@ export class DocumentsController {
   @JsonBody(uploadInput)
   async upload(@Current() actor: Actor, @Body() body: unknown) {
     applicant(actor);
+    if (!documentUploadsEnabled())
+      throw new ForbiddenException(
+        'Document uploads are disabled in load-test mode',
+      );
     const data = parse(uploadInput, body);
     const document = await db.$transaction(async (tx) => {
       await lockApplication(tx, data.applicationId);

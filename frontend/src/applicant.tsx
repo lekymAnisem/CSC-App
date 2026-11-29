@@ -34,6 +34,22 @@ const editable = (app: Application) =>
   ['DRAFT', 'FOR_CORRECTION'].includes(app.status);
 const applicationLink = (app: Application) =>
   (editable(app) ? '/apply/' : '/applications/') + app.id;
+function submissionKey() {
+  // getRandomValues is available during HTTP development on a LAN.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0'));
+  return [
+    hex.slice(0, 4),
+    hex.slice(4, 6),
+    hex.slice(6, 8),
+    hex.slice(8, 10),
+    hex.slice(10),
+  ]
+    .map((group) => group.join(''))
+    .join('-');
+}
 type Ticket = {
   id: string;
   subject: string;
@@ -484,6 +500,12 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
   const submission = useRef<{ id: string; key: string } | null>(null);
   const publicExams = useResource<Exam[]>('/public/exams', 15000);
   const selectedSchedule = new URLSearchParams(location.search).get('schedule');
+  const showDocuments = app?.documentUploadsEnabled !== false;
+  const visibleSteps = showDocuments
+    ? steps
+    : steps.filter((label) => label !== 'Requirements');
+  const isDocumentStep = showDocuments && step === 4;
+  const isReviewStep = step === visibleSteps.length - 1;
   function remember(data: Record<string, unknown>) {
     filled.current = { ...filled.current, ...data };
     setValues(filled.current);
@@ -550,14 +572,14 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
     };
   }, [appId, selectedSchedule, navigate]);
   useEffect(() => {
-    if (step !== 4 || !appId) return;
+    if (!isDocumentStep || !appId) return;
     const refresh = setInterval(() => {
       void api<Application>('/applications/' + appId)
         .then(setApp)
         .catch((e) => setError(e.message));
     }, 3000);
     return () => clearInterval(refresh);
-  }, [step, appId]);
+  }, [isDocumentStep, appId]);
   async function selectSchedule(scheduleId: string) {
     if (!appId) return;
     setError('');
@@ -638,7 +660,7 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
     setError('');
     try {
       await save();
-      if (step !== 5) {
+      if (!isReviewStep) {
         setStep((n) => n + 1);
         return;
       }
@@ -650,7 +672,7 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
       )
         throw new Error('Confirm all three declarations.');
       if (submission.current?.id !== appId)
-        submission.current = { id: appId, key: crypto.randomUUID() };
+        submission.current = { id: appId, key: submissionKey() };
       let gate = await post('/waiting-room');
       while (gate.position > 0 && mounted.current) {
         setQueue(gate);
@@ -741,7 +763,7 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
       ) : null}
       <div className="workspace wizard">
         <nav className="sidebar" aria-label="Application progress">
-          {steps.map((label, index) => (
+          {visibleSteps.map((label, index) => (
             <button
               key={label}
               className={index === step ? 'selected' : ''}
@@ -755,7 +777,7 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
           ))}
         </nav>
         <form className="panel form-stack" onSubmit={advance} key={step}>
-          <h2>{steps[step]}</h2>
+          <h2>{visibleSteps[step]}</h2>
           {step === 0 ? (
             <>
               <p>
@@ -876,7 +898,7 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
               ))}
             </>
           ) : null}
-          {step === 4 ? (
+          {isDocumentStep ? (
             <>
               <p>
                 Files must pass a content and malware check before submission.
@@ -936,7 +958,7 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
               })}
             </>
           ) : null}
-          {step === 5 ? (
+          {isReviewStep ? (
             <>
               <p>
                 Review your details before submitting. A slot is reserved after
@@ -999,7 +1021,7 @@ export function Wizard({ id, user }: { id?: string; user: User }) {
             <Button disabled={busy || Object.keys(progress).length > 0}>
               {busy
                 ? 'Working…'
-                : step === 5
+                : isReviewStep
                   ? 'Submit application'
                   : 'Continue'}
             </Button>

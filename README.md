@@ -26,7 +26,7 @@ docker compose up --build -d --wait
 - [OpenAPI explorer](http://localhost:8080/api/docs) lists the REST API. The JSON definition is available at [Swagger JSON](http://localhost:8080/api/docs-json).
 - Run `docker compose --profile monitoring up -d` to enable [Prometheus](http://localhost:9090) and [Grafana](http://localhost:3003).
 
-If port 8080 is occupied, set `EXAMDESK_PORT` and update `APP_ORIGIN` to the matching browser origin in `.env`.
+If port 8080 is occupied, set `EXAMDESK_PORT` in `.env` and open `http://localhost:<port>`. Compose uses the same port for the default API and upload origin. If your `.env` already sets `APP_ORIGIN`, remove that line to use the default or set it to the exact address you open in the browser, including the scheme and any nonstandard port. Re-run `docker compose up -d --wait` after changing the settings.
 
 The frontend, NestJS backend, and PostgreSQL use separate Docker images. The visitor page reads actual exam events, schedules, and inventory seeded in PostgreSQL. PostgreSQL, Redis, SeaweedFS, ElasticMQ, Mailpit, and ClamAV run locally. Allow time for ClamAV to load signatures before testing uploads. The worker keeps files pending until checks succeed.
 
@@ -62,7 +62,7 @@ npm exec -w frontend -- playwright install chromium
 npm run test:e2e -w frontend
 ```
 
-Use `npm run dev -w frontend` with `API_PROXY` pointing to a running API, and set `APP_ORIGIN` on the API to the exact browser origin. Backend development uses a compiled NestJS entry point. An independent PostgreSQL and Redis test run can use `npm run test:integration -w backend` with test-only connection strings.
+For Vite development with Docker Compose, set `APP_ORIGIN` in the root `.env` to the exact Vite address you open in the browser, such as `http://localhost:5173` or `http://192.168.1.20:5173` on your LAN. Run `docker compose up -d --wait` and `npm run dev -w frontend` in separate terminals. Vite reads `EXAMDESK_PORT` from the root `.env` and forwards API calls and signed document uploads to Compose. Leave `S3_BROWSER_ENDPOINT` unset to use this upload route. Keep the worker and scanner running so uploads can be checked. Restart Vite after changing its environment settings. If you run the NestJS API separately, set `API_PROXY` to its HTTP address and set `APP_ORIGIN` in the API process. An independent PostgreSQL and Redis test run can use `npm run test:integration -w backend` with test-only connection strings.
 
 ## Deploy to AWS
 

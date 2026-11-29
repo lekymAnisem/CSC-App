@@ -21,6 +21,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
+        fsGroup: 101
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -35,6 +36,7 @@ spec:
               value: ""
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
           startupProbe:
@@ -53,12 +55,22 @@ spec:
               path: /healthz
               port: http
             periodSeconds: 20
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d
           resources:
             requests:
               cpu: 25m
               memory: 32Mi
             limits:
               memory: 96Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nginx-config
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

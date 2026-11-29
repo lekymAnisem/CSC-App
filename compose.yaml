@@ -8,12 +8,12 @@ x-api: &api
     NODE_ENV: development
     DATABASE_URL: ${DATABASE_URL:-postgresql://examdesk:examdesk-local@postgres:5432/examdesk}
     REDIS_URL: redis://redis:6379
-    APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
+    APP_ORIGIN: ${APP_ORIGIN:-http://localhost:${EXAMDESK_PORT:-8080}}
     AWS_REGION: ap-southeast-1
     AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-examdesk-local}
     AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-examdesk-local-storage}
     S3_ENDPOINT: http://storage:9000
-    S3_BROWSER_ENDPOINT: ${S3_BROWSER_ENDPOINT:-http://localhost:9000}
+    S3_BROWSER_ENDPOINT: ${S3_BROWSER_ENDPOINT:-${APP_ORIGIN:-http://localhost:${EXAMDESK_PORT:-8080}}}
     S3_QUARANTINE_BUCKET: examdesk-quarantine
     S3_CLEAN_BUCKET: examdesk-clean
     SQS_ENDPOINT: http://sqs:9324
@@ -24,6 +24,7 @@ x-api: &api
     CLAMAV_HOST: scanner
     MOCK_PAYMENTS: ${MOCK_PAYMENTS:-true}
     WAITING_ROOM: ${WAITING_ROOM:-false}
+    SKIP_DOCUMENT_UPLOADS: ${SKIP_DOCUMENT_UPLOADS:-false}
     ADMISSIONS_PER_SECOND: ${ADMISSIONS_PER_SECOND:-5}
     DEMO_PASSWORD: ${DEMO_PASSWORD:-LocalExamDesk2026!}
 services:
@@ -53,7 +54,7 @@ services:
       retries: 25
   storage:
     image: chrislusf/seaweedfs:4.55
-    command: [mini, -dir=/data, -s3.port=9000, "-s3.allowedOrigins=${APP_ORIGIN:-http://localhost:8080}", -master.telemetry=false, -webdav=false]
+    command: [mini, -dir=/data, -s3.port=9000, "-s3.allowedOrigins=${APP_ORIGIN:-http://localhost:${EXAMDESK_PORT:-8080}}", -master.telemetry=false, -webdav=false]
     environment:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-examdesk-local}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-examdesk-local-storage}

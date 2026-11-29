@@ -15,14 +15,12 @@ environment = "production"
 instance_type = "m7i-flex.large"
 
 # ECR settings
-ecr_image_tag_mutability = "MUTABLE"
 ecr_scan_on_push         = true
 ecr_force_delete         = true
 
 # EKS settings
 eks_enabled                    = true
 eks_version                    = "1.36"
-eks_public_access_cidr_blocks  = ["0.0.0.0/0"]
 eks_node_instance_types        = ["m7i-flex.large"]
 eks_node_capacity_type         = "ON_DEMAND"
 eks_node_disk_size             = 20

@@ -94,7 +94,7 @@ resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   cidr_block              = var.public_subnet_cidrs[count.index]
   availability_zone       = local.azs[count.index]
-  map_public_ip_on_launch = true
+  map_public_ip_on_launch = false
 
   tags = {
     Name = "${local.name_prefix}-public-${count.index + 1}"
@@ -156,10 +156,21 @@ resource "aws_vpc_security_group_ingress_rule" "ssh" {
   cidr_ipv4         = var.operator_cidr
 }
 
+# HTTPS is required for registries, AWS APIs and authentication. Mail submission
+# uses TLS on 465 or STARTTLS on 587. There is no unrestricted protocol rule.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "main_server" {
+  for_each          = toset(["443", "465", "587"])
+  security_group_id = aws_security_group.main_server.id
+  ip_protocol       = "tcp"
+  from_port         = tonumber(each.value)
+  to_port           = tonumber(each.value)
+  cidr_ipv4         = "0.0.0.0/0"
+}
+resource "aws_vpc_security_group_egress_rule" "main_server_vpc" {
   security_group_id = aws_security_group.main_server.id
   ip_protocol       = "-1"
-  cidr_ipv4         = "0.0.0.0/0"
+  cidr_ipv4         = aws_vpc.main.cidr_block
 }
 
 resource "aws_key_pair" "operator" {
@@ -256,7 +267,7 @@ resource "aws_security_group" "eks_cluster_sg" {
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [aws_vpc.main.cidr_block]
   }
 
   tags = {
@@ -273,7 +284,7 @@ resource "aws_security_group" "eks_node_sg" {
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [aws_vpc.main.cidr_block]
   }
 
   tags = {
@@ -301,6 +312,9 @@ resource "aws_security_group_rule" "eks_node_to_cluster" {
   security_group_id        = aws_security_group.eks_cluster_sg.id
 }
 
+# EKS 1.28+ encrypts all Kubernetes API data with an AWS-owned KMS key by default.
+# The validated eks_version setting ensures this cluster uses that guarantee.
+#trivy:ignore:AWS-0039
 resource "aws_eks_cluster" "this" {
   count    = var.eks_enabled ? 1 : 0
   name     = local.name_prefix
@@ -310,9 +324,8 @@ resource "aws_eks_cluster" "this" {
   vpc_config {
     subnet_ids              = aws_subnet.public[*].id
     security_group_ids      = [aws_security_group.eks_cluster_sg.id]
-    endpoint_private_access = false
-    endpoint_public_access  = true
-    public_access_cidrs     = var.eks_public_access_cidr_blocks
+    endpoint_private_access = true
+    endpoint_public_access  = false
   }
 
   access_config {
@@ -345,6 +358,30 @@ resource "aws_eks_access_policy_association" "admin_role" {
   }
 }
 
+resource "aws_launch_template" "eks_nodes" {
+  count       = var.eks_enabled ? 1 : 0
+  name_prefix = "${local.name_prefix}-eks-node-"
+
+  network_interfaces {
+    associate_public_ip_address = true
+  }
+
+  metadata_options {
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  block_device_mappings {
+    device_name = "/dev/xvda"
+    ebs {
+      encrypted             = true
+      delete_on_termination = true
+      volume_size           = var.eks_node_disk_size
+      volume_type           = "gp3"
+    }
+  }
+}
+
 resource "aws_eks_node_group" "this" {
   count           = var.eks_enabled ? 1 : 0
   cluster_name    = aws_eks_cluster.this[0].name
@@ -355,7 +392,10 @@ resource "aws_eks_node_group" "this" {
 
   instance_types = var.eks_node_instance_types
   capacity_type  = var.eks_node_capacity_type
-  disk_size      = var.eks_node_disk_size
+  launch_template {
+    id      = aws_launch_template.eks_nodes[0].id
+    version = aws_launch_template.eks_nodes[0].latest_version
+  }
 
   scaling_config {
     min_size     = var.eks_node_min_size
@@ -378,7 +418,7 @@ resource "aws_eks_node_group" "this" {
 
 resource "aws_ecr_repository" "frontend" {
   name                 = "${var.app_name}-frontend"
-  image_tag_mutability = var.ecr_image_tag_mutability
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = var.ecr_force_delete
 
   image_scanning_configuration {
@@ -388,7 +428,7 @@ resource "aws_ecr_repository" "frontend" {
 
 resource "aws_ecr_repository" "backend" {
   name                 = "${var.app_name}-backend"
-  image_tag_mutability = var.ecr_image_tag_mutability
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = var.ecr_force_delete
 
   image_scanning_configuration {
@@ -398,7 +438,7 @@ resource "aws_ecr_repository" "backend" {
 
 resource "aws_ecr_repository" "database" {
   name                 = "${var.app_name}-database"
-  image_tag_mutability = var.ecr_image_tag_mutability
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = var.ecr_force_delete
 
   image_scanning_configuration {
