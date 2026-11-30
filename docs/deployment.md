@@ -32,9 +32,9 @@ For local Kubernetes administration, copy `/etc/rancher/k3s/k3s.yaml` securely, 
 ## GitHub Actions and Argo CD
 
 1. Push this project to your GitHub repository. Set its `TURNSTILE_SITE_KEY` Actions variable for your public application hostname. Add the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` Actions secrets for the ECR publisher and check that the registry and repository names in the workflow match your deployment. Pull requests run validation. Successful main builds publish all three ECR images under a unique release tag and upload a `gitops-release-*` artifact containing `images.yaml`.
-2. To deploy with the Helm Application, promote the matching chart and source to `deploy`, and save the downloaded `images.yaml` as `gitops/values.release.yaml` on that branch. Copy `gitops/values.site.example.yaml` to `gitops/values.site.yaml` and set your two hostnames. Force-add only this non-secret site values file using `git add -f gitops/values.site.yaml`. Commit and push the release files to `deploy`. If your Argo CD Application already tracks `infra/k8s`, update the three `newName` and `newTag` entries in that directory's `kustomization.yaml` with the repositories and tags from the same artifact.
+2. To deploy with the Helm Application, promote the matching chart and source to `deploy`, and save the downloaded `images.yaml` as `gitops/values.release.yaml` on that branch. Copy `gitops/values.site.example.yaml` to `gitops/values.site.yaml` and set `appHost`. Omit `objectsHost` to use the same hostname for signed uploads. Force-add only this non-secret site values file using `git add -f gitops/values.site.yaml`. Commit and push the release files to `deploy`. If your Argo CD Application already tracks `infra/k8s`, update the three `newName` and `newTag` entries in that directory's `kustomization.yaml` with the repositories and tags from the same artifact.
 3. Install a pinned, supported Argo CD release using the official non-HA install manifest. Access the UI through Kubernetes port forwarding, set a strong admin password, and configure read-only repository credentials if your repo is private. ECR repositories can remain private. If the node role cannot read ECR, create an image-pull Secret in the `examdesk` namespace with a read-only registry credential and set its name in `values.site.yaml`. [Argo CD installation](https://argo-cd.readthedocs.io/en/stable/getting_started/) · [Helm values from Git](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/)
-4. Set `TURNSTILE_SECRET`, `SMTP_URL`, `MAIL_FROM`, and the paths `APP_TLS_CERT`, `APP_TLS_KEY`, `OBJECTS_TLS_CERT`, `OBJECTS_TLS_KEY` in the operator environment. Run `gitops/bootstrap-secrets.sh` once against the intended cluster. Use percent-encoded SMTP credentials in the URL. The script generates database and Redis credentials, internal TLS, metrics authentication, and the Grafana admin password. Store only real gateway settings if enabling paid production events.
+4. Set `TURNSTILE_SECRET`, `SMTP_URL`, `MAIL_FROM`, and the paths `APP_TLS_CERT` and `APP_TLS_KEY`. If you configure a separate upload hostname, also set `OBJECTS_TLS_CERT` and `OBJECTS_TLS_KEY`. Run `gitops/bootstrap-secrets.sh` once against the intended cluster. Use percent-encoded SMTP credentials in the URL. The script generates database and Redis credentials, internal TLS, metrics authentication, and the Grafana admin password. Store only real gateway settings if enabling paid production events.
 5. Apply the Argo CD Application using your repository URL. The `envsubst` argument limits substitution to the repository variable and keeps the literal Argo CD values reference.
 
 ```sh
@@ -47,7 +47,27 @@ Argo CD creates storage and supporting services before running the Prisma migrat
 
 If signup returns “Request origin is not allowed,” check the exact browser address. For an Argo CD Application that tracks `infra/k8s`, set `APP_ORIGIN` in `infra/k8s/configmap.yaml` to your public origin, such as `https://exams.example.org`. Use the scheme seen by the browser at the public endpoint and a standard HTTP or HTTPS port for the Ingress. Kustomize derives the Ingress hostname and triggers a backend rollout when the origin changes. For the Helm deployment, set `appHost: exams.example.org` in `gitops/values.site.yaml`. Helm sets the corresponding HTTPS origin. Sync the change through Argo CD and open the configured address.
 
-Only the app and signed upload routes are public. The upload hostname routes PUT and CORS preflight requests to quarantine, and scanned files are read through the authorized API. PostgreSQL, Redis, SeaweedFS administration, Prometheus, Grafana, and Argo CD use private services. Redis and PostgreSQL clients verify internal TLS. The payments mock is disabled in the cluster.
+Only the app and signed upload routes are public in the HTTPS deployment. The upload route forwards PUT and CORS preflight requests to quarantine, and scanned files are read through the authorized API. PostgreSQL, Redis, SeaweedFS administration, Prometheus, Grafana, and Argo CD use private services. Redis and PostgreSQL clients verify internal TLS. The payments mock is disabled in the cluster.
+
+### Test without a DNS hostname
+
+Set the Argo CD Application destination namespace to `examdesk` and use the revision with test access support. In **Helm → Values**, paste the `images:` block from the successful release's `images.yaml` artifact, then append the following. For the declarative Application, put this setting in `gitops/values.site.yaml` and keep the release images in `gitops/values.release.yaml`.
+
+```yaml
+testAccess:
+  enabled: true
+```
+
+For a fresh test cluster, verify your Kubernetes context and bootstrap the internal secrets before syncing. After the frontend is ready, open [ExamDesk on localhost](http://localhost:18080) while the port forward is running.
+
+```sh
+kubectl config current-context
+EXAMDESK_TEST_ACCESS=true ./gitops/bootstrap-secrets.sh
+# Sync the Argo CD Application before port-forwarding.
+kubectl -n examdesk port-forward --address localhost service/frontend 18080:8080
+```
+
+Test access uses development authentication settings and exposes the frontend through a loopback port forward. It creates no IngressRoute and still uses internal PostgreSQL and Redis TLS. Set `SMTP_URL` and `MAIL_FROM` during bootstrap if you plan to test email delivery.
 
 ### SonarQube networking
 

@@ -2,22 +2,28 @@
 set -euo pipefail
 umask 077
 
-: "${TURNSTILE_SECRET:?Set the production Turnstile secret}"
-: "${SMTP_URL:?Set smtp:// or smtps:// with percent-encoded SMTP credentials}"
-: "${MAIL_FROM:?Set a verified SMTP sender}"
-: "${APP_TLS_CERT:?Set the path to the public app certificate full chain}"
-: "${APP_TLS_KEY:?Set the path to the app TLS key}"
-: "${OBJECTS_TLS_CERT:?Set the path to the uploads certificate full chain}"
-: "${OBJECTS_TLS_KEY:?Set the path to the uploads TLS key}"
-
-openssl x509 -in "$APP_TLS_CERT" -noout -checkend 86400
-openssl x509 -in "$OBJECTS_TLS_CERT" -noout -checkend 86400
-openssl pkey -in "$APP_TLS_KEY" -noout
-openssl pkey -in "$OBJECTS_TLS_KEY" -noout
+secret_names=(examdesk-db examdesk-runtime examdesk-internal-tls examdesk-grafana)
+if [[ "${EXAMDESK_TEST_ACCESS:-false}" != true ]]; then
+  : "${TURNSTILE_SECRET:?Set the production Turnstile secret}"
+  : "${SMTP_URL:?Set smtp:// or smtps:// with percent-encoded SMTP credentials}"
+  : "${MAIL_FROM:?Set a verified SMTP sender}"
+  : "${APP_TLS_CERT:?Set the path to the public app certificate full chain}"
+  : "${APP_TLS_KEY:?Set the path to the app TLS key}"
+  openssl x509 -in "$APP_TLS_CERT" -noout -checkend 86400
+  openssl pkey -in "$APP_TLS_KEY" -noout
+  secret_names+=(examdesk-web-tls)
+  if [[ -n "${OBJECTS_TLS_CERT:-}" || -n "${OBJECTS_TLS_KEY:-}" ]]; then
+    : "${OBJECTS_TLS_CERT:?Set the path to the uploads certificate full chain}"
+    : "${OBJECTS_TLS_KEY:?Set the path to the uploads TLS key}"
+    openssl x509 -in "$OBJECTS_TLS_CERT" -noout -checkend 86400
+    openssl pkey -in "$OBJECTS_TLS_KEY" -noout
+    secret_names+=(examdesk-objects-tls)
+  fi
+fi
 
 namespace=examdesk
 kubectl get namespace "$namespace" >/dev/null || kubectl create namespace "$namespace"
-for name in examdesk-db examdesk-runtime examdesk-internal-tls examdesk-web-tls examdesk-objects-tls examdesk-grafana; do
+for name in "${secret_names[@]}"; do
   found=$(kubectl -n "$namespace" get secret "$name" --ignore-not-found -o name)
   if [[ -n "$found" ]]; then
     printf 'Secret %s already exists. Bootstrap only initializes an empty installation.\n' "$name" >&2
@@ -50,7 +56,9 @@ printf 'POSTGRES_PASSWORD=%s\nAPP_DATABASE_PASSWORD=%s\nMIGRATION_DATABASE_URL=%
 {
   printf 'DATABASE_URL=%s\n' "postgresql://examdesk_app:$app_password@database.examdesk.svc.cluster.local:5432/examdesk?sslmode=verify-full&sslrootcert=%2Ftrust%2Fca.crt"
   printf 'REDIS_PASSWORD=%s\nREDIS_URL=%s\n' "$redis_password" "rediss://:$redis_password@redis.examdesk.svc.cluster.local:6379"
-  printf 'SMTP_URL=%s\nMAIL_FROM=%s\nTURNSTILE_SECRET=%s\n' "$SMTP_URL" "$MAIL_FROM" "$TURNSTILE_SECRET"
+  for key in SMTP_URL MAIL_FROM TURNSTILE_SECRET; do
+    if [[ -n "${!key:-}" ]]; then printf '%s=%s\n' "$key" "${!key}"; fi
+  done
   if [[ -n "${PAYMENT_CHECKOUT_URL:-}" ]]; then printf 'PAYMENT_CHECKOUT_URL=%s\n' "$PAYMENT_CHECKOUT_URL"; fi
   for key in ACCESS_SECRET REFRESH_SECRET MFA_SECRET PAYMENT_WEBHOOK_SECRET PERMIT_SECRET QUEUE_SECRET METRICS_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
     printf '%s=%s\n' "$key" "$(random_hex)"
@@ -63,5 +71,9 @@ kubectl -n "$namespace" create secret generic examdesk-runtime --from-env-file="
 kubectl -n "$namespace" create secret generic examdesk-grafana --from-env-file="$tmp/grafana"
 kubectl -n "$namespace" create secret generic examdesk-internal-tls \
   --from-file="ca.crt=$tmp/ca.crt" --from-file="tls.crt=$tmp/tls.crt" --from-file="tls.key=$tmp/tls.key"
-kubectl -n "$namespace" create secret tls examdesk-web-tls --cert="$APP_TLS_CERT" --key="$APP_TLS_KEY"
-kubectl -n "$namespace" create secret tls examdesk-objects-tls --cert="$OBJECTS_TLS_CERT" --key="$OBJECTS_TLS_KEY"
+if [[ "${EXAMDESK_TEST_ACCESS:-false}" != true ]]; then
+  kubectl -n "$namespace" create secret tls examdesk-web-tls --cert="$APP_TLS_CERT" --key="$APP_TLS_KEY"
+  if [[ -n "${OBJECTS_TLS_CERT:-}" ]]; then
+    kubectl -n "$namespace" create secret tls examdesk-objects-tls --cert="$OBJECTS_TLS_CERT" --key="$OBJECTS_TLS_KEY"
+  fi
+fi

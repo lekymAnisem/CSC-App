@@ -42,7 +42,7 @@ spec:
             - name: REDIS_PASSWORD
               valueFrom: {secretKeyRef: {name: {{ $root.Values.runtimeSecret }}, key: REDIS_PASSWORD}}
           {{- else if eq $name "storage" }}
-          args: [mini, -dir=/data, -s3.port=9000, {{ printf "-s3.allowedOrigins=https://%s" $root.Values.appHost | quote }}, -master.telemetry=false, -webdav=false]
+          args: [mini, -dir=/data, -s3.port=9000, {{ printf "-s3.allowedOrigins=%s" (include "examdesk.appOrigin" $root) | quote }}, -master.telemetry=false, -webdav=false]
           env:
             - {name: S3_BUCKET, value: "examdesk-quarantine,examdesk-clean"}
             {{- range $key := list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" }}

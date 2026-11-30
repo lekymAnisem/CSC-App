@@ -1,4 +1,5 @@
 appHost: exams.example.org
-objectsHost: uploads.example.org
+# Optional separate hostname and certificate for signed uploads.
+# objectsHost: uploads.example.org
 # Set a pull secret name when the node role cannot read the private ECR registry.
 imagePullSecret: ""

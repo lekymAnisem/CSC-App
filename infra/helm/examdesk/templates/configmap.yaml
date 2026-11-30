@@ -7,7 +7,7 @@ metadata:
 data:
   AWS_REGION: ap-southeast-2
   S3_ENDPOINT: http://storage:9000
-  S3_BROWSER_ENDPOINT: {{ printf "https://%s" (required "Set objectsHost" .Values.objectsHost) | quote }}
+  S3_BROWSER_ENDPOINT: {{ include "examdesk.objectsOrigin" . | quote }}
   SQS_ENDPOINT: http://queue:9324
   SQS_QUEUE_URL: http://queue:9324/000000000000/examdesk
   SQS_DLQ_URL: http://queue:9324/000000000000/examdesk-dead
@@ -20,6 +20,31 @@ data:
   ALLOW_SYNTHETIC_LOAD_FIXTURES: {{ .Values.loadTesting.enabled | quote }}
   SKIP_DOCUMENT_UPLOADS: {{ .Values.loadTesting.skipDocumentUploads | quote }}
   REQUIRE_EMAIL_VERIFICATION: {{ .Values.requireEmailVerification | quote }}
+{{- if .Values.testAccess.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: examdesk-test-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  default.conf: |
+    location = /api/metrics { return 404; }
+    location ^~ /api/metrics/ { return 404; }
+    location /api/ {
+      proxy_pass http://backend:3000;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location ~ "^/examdesk-quarantine/incoming/[0-9a-f-]+$" {
+      limit_except PUT { deny all; }
+      client_max_body_size 8m;
+      proxy_pass http://storage:9000;
+      proxy_set_header Host $http_host;
+    }
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap

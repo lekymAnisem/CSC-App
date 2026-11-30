@@ -48,6 +48,14 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@v5
 
+      - name: Validate Helm Deployment Modes
+        run: |
+          helm lint infra/helm/examdesk -f infra/helm/examdesk/ci-values.yaml
+          helm template csc-app infra/helm/examdesk \
+            --namespace examdesk --kube-version 1.28.4 --include-crds \
+            -f infra/helm/examdesk/ci-values.yaml \
+            --set testAccess.enabled=true --set-string appHost= --set-string objectsHost= >/dev/null
+
       # ==========================================
       # GITLEAKS SECRET SCANNING
       # ==========================================

@@ -2,6 +2,7 @@
 {{- range $name, $port := dict "frontend" 8080 "backend" 3000 "worker" 3001 }}
 {{- $frontend := eq $name "frontend" }}
 {{- $worker := eq $name "worker" }}
+{{- $testProxy := and $frontend $root.Values.testAccess.enabled }}
 {{- $autoscaled := and (eq $name "backend") $root.Values.backendAutoscaling.enabled }}
 ---
 apiVersion: apps/v1
@@ -23,7 +24,7 @@ spec:
   template:
     metadata:
       labels: {app: {{ $name }}}
-      {{- if not $frontend }}
+      {{- if or (not $frontend) $testProxy }}
       annotations:
         checksum/config: {{ include (print $root.Template.BasePath "/configmap.yaml") $root | sha256sum }}
       {{- end }}
@@ -36,7 +37,8 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: {{ $name }}
-          image: {{ required "Set the frontend and backend images" (ternary $root.Values.images.frontend $root.Values.images.backend $frontend) | quote }}
+          {{- $imageTier := ternary "frontend" "backend" $frontend }}
+          image: {{ required (printf "Set images.%s from the GitOps release artifact" $imageTier) (index $root.Values.images $imageTier) | quote }}
           imagePullPolicy: IfNotPresent
           {{- if $worker }}
           command: [node, dist/src/worker.js]
@@ -48,7 +50,11 @@ spec:
           {{- if $frontend }}
           env:
             - name: EXAMDESK_OBJECT_ORIGIN
-              value: {{ printf "https://%s" $root.Values.objectsHost | quote }}
+              value: {{ include "examdesk.objectsOrigin" $root | quote }}
+          {{- if $testProxy }}
+          volumeMounts:
+            - {name: test-proxy, mountPath: /etc/nginx/examdesk-proxy, readOnly: true}
+          {{- end }}
           {{- else }}
           envFrom:
             - configMapRef: {name: examdesk-config}
@@ -72,7 +78,10 @@ spec:
           {{- else }}
           resources: {{ toYaml $root.Values.backendResources | nindent 12 }}
           {{- end }}
-      {{- if not $frontend }}
+      {{- if $testProxy }}
+      volumes:
+        - {name: test-proxy, configMap: {name: examdesk-test-proxy}}
+      {{- else if not $frontend }}
       volumes:
         - name: trust
           secret:

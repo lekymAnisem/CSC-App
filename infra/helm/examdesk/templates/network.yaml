@@ -29,6 +29,10 @@ spec:
   ingress:
     - from:
         - podSelector: {matchExpressions: [{key: app, operator: In, values: [backend, worker]}]}
+        {{- if .Values.testAccess.enabled }}
+        - podSelector: {matchLabels: {app: frontend}}
+        {{- else }}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
           podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+        {{- end }}
       ports: [{port: 9000, protocol: TCP}]

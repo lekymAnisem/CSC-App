@@ -1,3 +1,8 @@
+{{- if not .Values.testAccess.enabled -}}
+{{- $host := include "examdesk.appHost" . -}}
+{{- $objectsHost := include "examdesk.objectsHost" . -}}
+{{- $sharedHost := eq $host $objectsHost -}}
+{{- $uploadMatch := printf "Host(`%s`) && PathPrefix(`/examdesk-quarantine/incoming/`) && (Method(`PUT`) || Method(`OPTIONS`))" $objectsHost -}}
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -5,7 +10,12 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    {{- $host := required "Set appHost" .Values.appHost }}
+    {{- if $sharedHost }}
+    - match: {{ $uploadMatch | quote }}
+      kind: Rule
+      priority: 30
+      services: [{name: storage, port: 9000}]
+    {{- end }}
     - match: {{ printf "Host(`%s`) && PathPrefix(`/api/`) && !Path(`/api/metrics`) && !PathPrefix(`/api/metrics/`)" $host | quote }}
       kind: Rule
       priority: 20
@@ -16,6 +26,7 @@ spec:
       services: [{name: frontend, port: 8080}]
   tls:
     secretName: {{ .Values.appTlsSecret }}
+{{- if not $sharedHost }}
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
@@ -24,8 +35,10 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: {{ printf "Host(`%s`) && PathPrefix(`/examdesk-quarantine/incoming/`) && (Method(`PUT`) || Method(`OPTIONS`))" (required "Set objectsHost" .Values.objectsHost) | quote }}
+    - match: {{ $uploadMatch | quote }}
       kind: Rule
       services: [{name: storage, port: 9000}]
   tls:
     secretName: {{ .Values.objectsTlsSecret }}
+{{- end }}
+{{- end }}
