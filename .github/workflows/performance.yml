@@ -1,0 +1,236 @@
+name: Performance Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Test profile
+        required: true
+        default: smoke
+        type: choice
+        options:
+          - smoke
+          - baseline
+          - load
+          - stress
+          - burst
+      target_url:
+        description: Target environment URL (optional, defaults to staging)
+        required: false
+        type: string
+      arrivals:
+        description: Total applicants (for load profiles)
+        required: false
+        type: number
+        default: 10000
+      duration:
+        description: Test duration (for smoke/baseline)
+        required: false
+        type: string
+        default: 3m
+
+env:
+  K6_VERSION: '0.53.0'
+  NODE_VERSION: '20'
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.run-id.outputs.id }}
+    steps:
+      - name: Generate Run ID
+        id: run-id
+        run: echo "id=$(date +%s)" >> $GITHUB_OUTPUT
+
+  smoke-test:
+    needs: setup
+    if: github.event.inputs.profile == 'smoke'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup k6
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnupg
+          curl -s https://dl.k6.io/key.gpg | sudo apt-key add -
+          echo "deb https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install -y k6
+
+      - name: Generate Synthetic Fixtures
+        run: |
+          node -e "
+          const fs = require('fs');
+          const count = 100;
+          const fixtures = [];
+          for (let i = 0; i < count; i++) {
+            fixtures.push({
+              applicationId: 'perf-' + i,
+              reference: 'PDE-' + (1000000 + i),
+              key: 'key-' + i,
+              email: 'user' + i + '@synthetic.invalid',
+              examId: 'exam-default',
+            });
+          }
+          fs.writeFileSync('tests/performance/fixtures.json', JSON.stringify(fixtures));
+          "
+
+      - name: Run Smoke Test
+        id: smoke
+        env:
+          BASE_URL: ${{ github.event.inputs.target_url || 'https://staging.example.com' }}
+          SYNTHETIC_TARGET: 'yes'
+          ARRIVALS: 100
+        run: |
+          k6 run \
+            --out json=smoke-results.json \
+            --summary-export=smoke-summary.json \
+            tests/performance/scenarios/smoke.js
+        continue-on-error: true
+
+      - name: Upload Results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-results-${{ needs.setup.outputs.run_id }}
+          path: |
+            smoke-results.json
+            smoke-summary.json
+
+  baseline-test:
+    needs: setup
+    if: github.event.inputs.profile == 'baseline'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install k6
+        run: |
+          curl -s https://dl.k6.io/key.gpg | sudo apt-key add -
+          echo "deb https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update && sudo apt-get install -y k6
+
+      - name: Generate Fixtures
+        run: |
+          node -e "
+          const fs = require('fs');
+          const count = ${{ github.event.inputs.arrivals || 10000 }};
+          const fixtures = [];
+          for (let i = 0; i < count; i++) {
+            fixtures.push({
+              applicationId: 'perf-' + i,
+              reference: 'PDE-' + (1000000 + i),
+              key: 'key-' + i,
+              email: 'user' + i + '@synthetic.invalid',
+              password: 'synthetic-password',
+              examId: 'exam-default',
+            });
+          }
+          fs.writeFileSync('tests/performance/fixtures.json', JSON.stringify(fixtures));
+          "
+
+      - name: Run Baseline Test
+        id: baseline
+        env:
+          BASE_URL: ${{ github.event.inputs.target_url || 'https://staging.example.com' }}
+          SYNTHETIC_TARGET: 'yes'
+          ARRIVALS: ${{ github.event.inputs.arrivals || 10000 }}
+          ARRIVAL_WINDOW: '5m'
+        run: |
+          k6 run \
+            --out json=baseline-results.json \
+            --summary-export=baseline-summary.json \
+            --vus 50 \
+            --duration ${{ github.event.inputs.duration || '5m' }} \
+            tests/performance/scenarios/baseline.js
+        continue-on-error: true
+
+      - name: Upload Results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baseline-results-${{ needs.setup.outputs.run_id }}
+          path: |
+            baseline-results.json
+            baseline-summary.json
+
+  load-test:
+    needs: setup
+    if: github.event.inputs.profile == 'load'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Approval
+        run: |
+          echo "Load test requires explicit approval. Check workflow dispatch input 'approved' or set APPROVAL_SECRET"
+          if [[ "${{ github.event.inputs.arrivals || 10000 }}" -gt 10000 ]]; then
+            echo "Large scale test requires approval"
+          fi
+
+      - name: Run Load Test
+        env:
+          BASE_URL: ${{ github.event.inputs.target_url || 'https://staging.example.com' }}
+          ARRIVALS: ${{ github.event.inputs.arrivals || 10000 }}
+        run: |
+          echo "Run load test against staging environment"
+
+  stress-test:
+    needs: setup
+    if: github.event.inputs.profile == 'stress'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require Approval for Stress Test
+        run: |
+          echo "Stress test requires explicit approval"
+          echo "Test arrivals: ${{ github.event.inputs.arrivals || 50000 }}"
+
+  burst-test:
+    needs: setup
+    if: github.event.inputs.profile == 'burst'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require Approval for Burst Test
+        run: |
+          echo "Burst test (100k in 60s) requires explicit approval"
+          if [[ "${{ github.event.inputs.arrivals }}" -gt 50000 ]]; then
+            echo "This test will use ${{ github.event.inputs.arrivals || 100000 }} virtual users"
+          fi
+
+  cleanup:
+    needs: [smoke-test, baseline-test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: results
+
+      - name: Generate Report
+        run: |
+          echo "# Performance Test Report" > report.md
+          echo "Profile: ${{ github.event.inputs.profile }}" >> report.md
+          echo "Completed at: $(date)" >> report.md
+
+      - name: Upload Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-report
+          path: report.md

@@ -1,0 +1,19 @@
+{
+  "arrival_rates": {
+    "<=1000": "1m",
+    "1001-10000": "5m",
+    "10001-50000": "50m",
+    "50001-200000": "4h"
+  },
+  "default_thresholds": {
+    "http_req_failed": "rate<0.01",
+    "http_req_duration": "p(95)<1000",
+    "filing_completion": "rate>0.99",
+    "durable_submissions": "count>={{ARRIVALS}}",
+    "dropped_iterations": "count==0"
+  },
+  "sharding": {
+    "max_shards": 16,
+    "recommended_shard_size": 25000
+  }
+}

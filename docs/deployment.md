@@ -53,6 +53,8 @@ Only the app and signed upload routes are public in the HTTPS deployment. The up
 
 In Argo CD, select the repository and updated branch or commit, set the source path to `infra/helm/examdesk`, and set the destination namespace to `examdesk`. You can leave Helm Values and Parameters empty for a smoke deployment. When `appHost` is empty, the chart uses localhost test access and the pinned ECR test images listed in `infra/helm/examdesk/values.yaml`. The cluster still needs permission to pull from private ECR. Override `images:` with the block from a successful release artifact when you want to test a different build.
 
+The Argo CD Application name and its destination namespace are independent. If the destination is `csc-app` and sync reports that it does not exist, enable **Create Namespace** under the Application's sync options or bootstrap that namespace directly. For a fresh test deployment, use `EXAMDESK_NAMESPACE=csc-app EXAMDESK_TEST_ACCESS=true ./gitops/bootstrap-secrets.sh`. This creates the namespace if needed and generates database and Redis credentials and TLS certificates for services in `csc-app`. Use `kubectl -n csc-app` for commands against that deployment.
+
 If you use Helm values files, set `testAccess.enabled: true` to explicitly select localhost access. Set `testAccess.enabled: false` and provide `appHost` and release images for the HTTPS deployment.
 
 For a fresh test cluster, verify your Kubernetes context and bootstrap the internal secrets before syncing. After the frontend is ready, open [ExamDesk on localhost](http://localhost:18080) while the port forward is running.

@@ -21,7 +21,13 @@ if [[ "${EXAMDESK_TEST_ACCESS:-false}" != true ]]; then
   fi
 fi
 
-namespace=examdesk
+namespace=${EXAMDESK_NAMESPACE:-examdesk}
+if [[ ${#namespace} -gt 63 || ! "$namespace" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+  printf 'EXAMDESK_NAMESPACE must be a valid Kubernetes namespace name.\n' >&2
+  exit 1
+fi
+database_host="database.$namespace.svc.cluster.local"
+redis_host="redis.$namespace.svc.cluster.local"
 kubectl get namespace "$namespace" >/dev/null || kubectl create namespace "$namespace"
 for name in "${secret_names[@]}"; do
   found=$(kubectl -n "$namespace" get secret "$name" --ignore-not-found -o name)
@@ -36,13 +42,13 @@ random_hex() { openssl rand -hex 32; }
 
 openssl req -new -x509 -days 1825 -newkey rsa:3072 -nodes -sha256 \
   -subj '/CN=ExamDesk Internal CA' -keyout "$tmp/ca.key" -out "$tmp/ca.crt" 2>/dev/null
-openssl req -new -newkey rsa:2048 -nodes -sha256 -subj '/CN=database.examdesk.svc.cluster.local' \
+openssl req -new -newkey rsa:2048 -nodes -sha256 -subj '/CN=ExamDesk internal services' \
   -keyout "$tmp/tls.key" -out "$tmp/node.csr" 2>/dev/null
-cat >"$tmp/extensions" <<'CERT'
+cat >"$tmp/extensions" <<CERT
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=DNS:database.examdesk.svc.cluster.local,DNS:redis.examdesk.svc.cluster.local
+subjectAltName=DNS:$database_host,DNS:$redis_host
 CERT
 openssl x509 -req -days 397 -in "$tmp/node.csr" -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" \
   -CAcreateserial -out "$tmp/tls.crt" -extfile "$tmp/extensions" 2>/dev/null
@@ -52,10 +58,10 @@ app_password=$(random_hex)
 redis_password=$(random_hex)
 printf 'POSTGRES_PASSWORD=%s\nAPP_DATABASE_PASSWORD=%s\nMIGRATION_DATABASE_URL=%s\n' \
   "$owner_password" "$app_password" \
-  "postgresql://examdesk_owner:$owner_password@database.examdesk.svc.cluster.local:5432/examdesk?sslmode=verify-full&sslrootcert=%2Ftrust%2Fca.crt" >"$tmp/db"
+  "postgresql://examdesk_owner:$owner_password@$database_host:5432/examdesk?sslmode=verify-full&sslrootcert=%2Ftrust%2Fca.crt" >"$tmp/db"
 {
-  printf 'DATABASE_URL=%s\n' "postgresql://examdesk_app:$app_password@database.examdesk.svc.cluster.local:5432/examdesk?sslmode=verify-full&sslrootcert=%2Ftrust%2Fca.crt"
-  printf 'REDIS_PASSWORD=%s\nREDIS_URL=%s\n' "$redis_password" "rediss://:$redis_password@redis.examdesk.svc.cluster.local:6379"
+  printf 'DATABASE_URL=%s\n' "postgresql://examdesk_app:$app_password@$database_host:5432/examdesk?sslmode=verify-full&sslrootcert=%2Ftrust%2Fca.crt"
+  printf 'REDIS_PASSWORD=%s\nREDIS_URL=%s\n' "$redis_password" "rediss://:$redis_password@$redis_host:6379"
   for key in SMTP_URL MAIL_FROM TURNSTILE_SECRET; do
     if [[ -n "${!key:-}" ]]; then printf '%s=%s\n' "$key" "${!key}"; fi
   done

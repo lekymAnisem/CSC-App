@@ -1,0 +1,145 @@
+{
+  "dashboard": {
+    "id": null,
+    "title": "CSC-App Performance Dashboard",
+    "tags": ["performance", "k6", "csc-app"],
+    "timezone": "browser",
+    "schemaVersion": 36,
+    "version": 1,
+    "panels": [
+      {
+        "id": 1,
+        "title": "Virtual Users Over Time",
+        "type": "timeseries",
+        "dataFormat": "time_series",
+        "targets": [
+          {
+            "expr": "sum(k6_http_waiting_vus)",
+            "legendFormat": "Waiting Room VUs",
+            "refId": "A"
+          },
+          {
+            "expr": "sum(k6_http_running_vus)",
+            "legendFormat": "Running VUs",
+            "refId": "B"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+      },
+      {
+        "id": 2,
+        "title": "Requests Per Second",
+        "type": "timeseries",
+        "dataFormat": "time_series",
+        "targets": [
+          {
+            "expr": "sum(rate(k6_http_reqs_sum[1m]))",
+            "legendFormat": "Total Request Rate",
+            "refId": "A"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+      },
+      {
+        "id": 3,
+        "title": "HTTP Error Rate",
+        "type": "timeseries",
+        "dataFormat": "time_series",
+        "targets": [
+          {
+            "expr": "sum(rate(k6_http_reqs{status!='2xx'}[1m]))",
+            "legendFormat": "Error Rate",
+            "refId": "A"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }
+      },
+      {
+        "id": 4,
+        "title": "Response Time Distribution",
+        "type": "heatmap",
+        "dataFormat": "heatmap",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, sum(rate(k6_http_req_duration_seconds_bucket[1m])) by (le))",
+            "legendFormat": "p95",
+            "refId": "A"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }
+      },
+      {
+        "id": 5,
+        "title": "Filing Completion Rate",
+        "type": "gauge",
+        "dataFormat": "table",
+        "targets": [
+          {
+            "expr": "sum(k6_filing_success) / (sum(k6_filing_success) + sum(k6_filing_dropped)) * 100",
+            "legendFormat": "Completion %",
+            "refId": "A"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 }
+      },
+      {
+        "id": 6,
+        "title": "Queue Position",
+        "type": "timeseries",
+        "dataFormat": "time_series",
+        "targets": [
+          {
+            "expr": "avg(k6_queue_position)",
+            "legendFormat": "Avg Queue Position",
+            "refId": "A"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 }
+      },
+      {
+        "id": 7,
+        "title": "Database Connections",
+        "type": "timeseries",
+        "dataFormat": "time_series",
+        "targets": [
+          {
+            "expr": "sum(pg_stat_database_numbackends)",
+            "legendFormat": "Database Connections",
+            "refId": "A"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 }
+      },
+      {
+        "id": 8,
+        "title": "Application Status",
+        "type": "barchart",
+        "dataFormat": "time_series",
+        "targets": [
+          {
+            "expr": "sum by (status) (k6_application_status)",
+            "legendFormat": "{{status}}",
+            "refId": "A"
+          }
+        ],
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 }
+      }
+    ],
+    "templating": {
+      "list": [
+        {
+          "name": "profile",
+          "type": "custom",
+          "options": [
+            { "text": "smoke", "value": "smoke" },
+            { "text": "baseline", "value": "baseline" },
+            { "text": "load", "value": "load" },
+            { "text": "stress", "value": "stress" },
+            { "text": "burst", "value": "burst" }
+          ],
+          "current": { "text": "baseline", "value": "baseline" }
+        }
+      ]
+    }
+  }
+}
