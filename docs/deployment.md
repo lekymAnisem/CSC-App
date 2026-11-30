@@ -66,6 +66,23 @@ kubectl -n examdesk port-forward --address localhost service/frontend 18080:8080
 
 Test access uses development authentication settings and exposes the frontend through a loopback port forward. It creates no IngressRoute and still uses internal PostgreSQL and Redis TLS. Set `SMTP_URL` and `MAIL_FROM` during bootstrap if you plan to test email delivery.
 
+### Three-tier filing deployment
+
+For synthetic filing tests, paste the `images:` block from the release built with three-tier support into the Argo CD Helm values, and add:
+
+```yaml
+testAccess:
+  enabled: true
+threeTier:
+  enabled: true
+```
+
+Argo CD renders two Deployments, `frontend` and `backend`, plus the `database` StatefulSet. The database image also runs a single shared Redis sidecar. Each backend pod uses the backend image for a reservation maintenance sidecar. The startup migration Job reuses the backend image. Services, ConfigMaps, a NetworkPolicy, and storage claims are Kubernetes resources that connect or configure those workloads. The frontend remains available through the localhost port forward.
+
+This profile measures filing with synthetic data. Document uploading and email delivery are outside the profile. The waiting room, sessions, in-app notifications, and durable submissions remain enabled. Prometheus can still scrape the authenticated backend metrics through `backend-metrics`. Use an existing Prometheus and Grafana deployment for this profile.
+
+When switching an existing test application, check the Argo CD prune preview to remove the previously deployed support workloads. The chart retains their data claims. Redis uses a separate test cache claim, so sign in again and regenerate any existing load fixtures after switching.
+
 ### SonarQube networking
 
 Set the GitHub Actions secrets `SONAR_HOST_URL` to the base URL of the SonarQube Server and `SONAR_TOKEN` to a project analysis token for `csc-app`. The hosted runner must be able to reach that URL. A localhost address refers to the runner itself. The job checks the version endpoint first, then waits for the quality gate before allowing ECR publishing.

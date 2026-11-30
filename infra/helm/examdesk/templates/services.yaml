@@ -1,4 +1,9 @@
-{{- range $name, $port := dict "backend" 3000 "frontend" 8080 "database" 5432 "worker" 3001 "redis" 6379 "storage" 9000 "queue" 9324 "scanner" 3310 "prometheus" 9090 "grafana" 3000 "node-exporter" 9100 }}
+{{- $root := . }}
+{{- $services := dict "backend" 3000 "frontend" 8080 "database" 5432 "worker" 3001 "redis" 6379 "storage" 9000 "queue" 9324 "scanner" 3310 "prometheus" 9090 "grafana" 3000 "node-exporter" 9100 }}
+{{- if .Values.threeTier.enabled }}
+{{- $services = pick $services "backend" "frontend" "database" "redis" }}
+{{- end }}
+{{- range $name, $port := $services }}
 ---
 apiVersion: v1
 kind: Service
@@ -7,7 +12,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-3"
 spec:
-  selector: {app: {{ $name }}}
+  selector: {app: {{ ternary "database" $name (and $root.Values.threeTier.enabled (eq $name "redis")) }}}
   ports: [{name: service, port: {{ $port }}, targetPort: {{ $port }}}]
 {{- end }}
 ---

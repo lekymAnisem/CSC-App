@@ -1,9 +1,10 @@
+{{- if not .Values.threeTier.enabled }}
 {{- $root := . }}
 {{- range $name, $cfg := dict
-  "redis" (dict "image" .Values.redisImage "port" 6379 "size" "1Gi" "requests" "64Mi" "limit" "256Mi")
-  "storage" (dict "image" .Values.storageImage "port" 9000 "size" .Values.objectStorage "requests" "128Mi" "limit" "512Mi")
-  "queue" (dict "image" .Values.queueImage "port" 9324 "size" "1Gi" "requests" "64Mi" "limit" "384Mi")
-  "scanner" (dict "image" .Values.scanImage "port" 3310 "size" "1Gi" "requests" "1024Mi" "limit" "2048Mi") }}
+  "redis" (dict "image" .Values.redisImage "uid" 999 "gid" 1000 "port" 6379 "size" "1Gi" "requests" "64Mi" "limit" "256Mi")
+  "storage" (dict "image" .Values.storageImage "uid" 1000 "gid" 1000 "port" 9000 "size" .Values.objectStorage "requests" "128Mi" "limit" "512Mi")
+  "queue" (dict "image" .Values.queueImage "uid" 1001 "gid" 1001 "port" 9324 "size" "1Gi" "requests" "64Mi" "limit" "384Mi")
+  "scanner" (dict "image" .Values.scanImage "uid" 100 "gid" 101 "port" 3310 "size" "1Gi" "requests" "1024Mi" "limit" "2048Mi") }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -33,9 +34,16 @@ spec:
       labels: {app: {{ $name }}}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $cfg.uid }}
+        runAsGroup: {{ $cfg.gid }}
+        fsGroup: {{ $cfg.gid }}
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: {{ $name }}
           image: {{ $cfg.image | quote }}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           {{- if eq $name "redis" }}
           args: [redis-server, --port, "0", --tls-port, "6379", --tls-cert-file, /tls/tls.crt, --tls-key-file, /tls/tls.key, --tls-ca-cert-file, /tls/ca.crt, --tls-auth-clients, "no", --appendonly, "yes", --requirepass, "$(REDIS_PASSWORD)", --maxmemory, 128mb, --maxmemory-policy, noeviction]
           env:
@@ -49,24 +57,33 @@ spec:
             - name: {{ $key }}
               valueFrom: {secretKeyRef: {name: {{ $root.Values.runtimeSecret }}, key: {{ $key }}}}
             {{- end }}
+          {{- else if eq $name "scanner" }}
+          command: [/init-unprivileged]
           {{- end }}
           ports: [{name: service, containerPort: {{ $cfg.port }}}]
           startupProbe: {tcpSocket: {port: service}, periodSeconds: 5, failureThreshold: 60}
           readinessProbe: {tcpSocket: {port: service}, periodSeconds: 10}
           resources: {requests: {cpu: 50m, memory: {{ $cfg.requests }}}, limits: {memory: {{ $cfg.limit }}}}
           volumeMounts:
+            - {name: tmp, mountPath: /tmp}
             - name: data
               mountPath: {{ ternary "/var/lib/clamav" "/data" (eq $name "scanner") }}
             {{- if eq $name "redis" }}
             - {name: tls, mountPath: /tls, readOnly: true}
             {{- else if eq $name "queue" }}
             - {name: config, mountPath: /opt/elasticmq.conf, subPath: elasticmq.conf, readOnly: true}
+            {{- else if eq $name "scanner" }}
+            - {name: logs, mountPath: /var/log/clamav}
             {{- end }}
       volumes:
+        - {name: tmp, emptyDir: {}}
         - {name: data, persistentVolumeClaim: {claimName: {{ $name }}-data}}
         {{- if eq $name "redis" }}
         - {name: tls, secret: {secretName: {{ $root.Values.internalTlsSecret }}}}
         {{- else if eq $name "queue" }}
         - {name: config, configMap: {name: examdesk-queue}}
+        {{- else if eq $name "scanner" }}
+        - {name: logs, emptyDir: {}}
         {{- end }}
+{{- end }}
 {{- end }}

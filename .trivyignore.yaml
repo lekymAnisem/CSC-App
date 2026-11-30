@@ -1,0 +1,5 @@
+misconfigurations:
+  - id: KSV-0121
+    paths:
+      - infra/helm/examdesk/templates/monitoring.yaml
+    statement: The non-root Node Exporter uses a read-only host root mount to collect node filesystem metrics.

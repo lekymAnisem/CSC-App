@@ -6,19 +6,23 @@ metadata:
     argocd.argoproj.io/sync-wave: "-3"
 data:
   AWS_REGION: ap-southeast-2
+  {{- if .Values.threeTier.enabled }}
+  FILING_ONLY: "true"
+  {{- else }}
   S3_ENDPOINT: http://storage:9000
   S3_BROWSER_ENDPOINT: {{ include "examdesk.objectsOrigin" . | quote }}
   SQS_ENDPOINT: http://queue:9324
   SQS_QUEUE_URL: http://queue:9324/000000000000/examdesk
   SQS_DLQ_URL: http://queue:9324/000000000000/examdesk-dead
   CLAMAV_HOST: scanner
+  {{- end }}
   WAITING_ROOM: "true"
   ADMISSIONS_PER_SECOND: {{ .Values.admissionsPerSecond | quote }}
   TRUST_PROXY_HOPS: "1"
   DATABASE_POOL_SIZE: "6"
   MOCK_PAYMENTS: "false"
-  ALLOW_SYNTHETIC_LOAD_FIXTURES: {{ .Values.loadTesting.enabled | quote }}
-  SKIP_DOCUMENT_UPLOADS: {{ .Values.loadTesting.skipDocumentUploads | quote }}
+  ALLOW_SYNTHETIC_LOAD_FIXTURES: {{ or .Values.threeTier.enabled .Values.loadTesting.enabled | quote }}
+  SKIP_DOCUMENT_UPLOADS: {{ or .Values.threeTier.enabled .Values.loadTesting.skipDocumentUploads | quote }}
   REQUIRE_EMAIL_VERIFICATION: {{ .Values.requireEmailVerification | quote }}
 {{- if eq (include "examdesk.isTestAccess" .) "true" }}
 ---
@@ -38,13 +42,16 @@ data:
       proxy_set_header X-Forwarded-For $remote_addr;
       proxy_set_header X-Forwarded-Proto $scheme;
     }
+    {{- if not .Values.threeTier.enabled }}
     location ~ "^/examdesk-quarantine/incoming/[0-9a-f-]+$" {
       limit_except PUT { deny all; }
       client_max_body_size 8m;
       proxy_pass http://storage:9000;
       proxy_set_header Host $http_host;
     }
+    {{- end }}
 {{- end }}
+{{- if not .Values.threeTier.enabled }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -78,3 +85,4 @@ data:
         }
       }
     }
+{{- end }}

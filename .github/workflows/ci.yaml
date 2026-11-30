@@ -53,6 +53,10 @@ jobs:
           helm lint infra/helm/examdesk -f infra/helm/examdesk/ci-values.yaml
           helm template csc-app infra/helm/examdesk \
             --namespace examdesk --kube-version 1.28.4 --include-crds >/dev/null
+          helm template csc-app infra/helm/examdesk \
+            --namespace examdesk --kube-version 1.28.4 \
+            -f infra/helm/examdesk/ci-values.yaml \
+            --set testAccess.enabled=true --set threeTier.enabled=true >/dev/null
 
       # ==========================================
       # GITLEAKS SECRET SCANNING
@@ -146,6 +150,8 @@ jobs:
             ghcr.io/aquasecurity/trivy:0.76.2 \
             fs \
             --scanners vuln,secret,misconfig \
+            --ignorefile /repo/.trivyignore.yaml \
+            --show-suppressed \
             --severity HIGH,CRITICAL \
             --skip-dirs /repo/node_modules \
             --skip-dirs /repo/infra/terraform/.terraform \

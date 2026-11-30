@@ -20,6 +20,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 
 export const production = process.env.NODE_ENV === 'production';
+export const filingOnly = !production && process.env.FILING_ONLY === 'true';
 export const emailVerificationRequired = () => false;
 export const documentUploadsEnabled = () =>
   process.env.SKIP_DOCUMENT_UPLOADS !== 'true' ||
@@ -268,9 +269,10 @@ export async function notify(
     const notice = await tx.notification.create({
       data: { userId, title, message },
     });
-    await tx.outbox.create({
-      data: { kind: 'notice', payload: { id: notice.id } },
-    });
+    if (!filingOnly)
+      await tx.outbox.create({
+        data: { kind: 'notice', payload: { id: notice.id } },
+      });
     return;
   }
   const id = randomUUID();
@@ -278,7 +280,7 @@ export async function notify(
     data: { id, userId, title, message, dedupeKey },
     skipDuplicates: true,
   });
-  if (inserted.count)
+  if (inserted.count && !filingOnly)
     await tx.outbox.create({ data: { kind: 'notice', payload: { id } } });
 }
 export function lockApplication(tx: Prisma.TransactionClient, id: string) {

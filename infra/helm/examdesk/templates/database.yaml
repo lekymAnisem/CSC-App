@@ -1,3 +1,17 @@
+{{- if .Values.threeTier.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: filing-cache-data
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ .Values.storageClass | quote }}
+  resources: {requests: {storage: {{ .Values.threeTier.cacheStorage | quote }}}}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -20,11 +34,13 @@ spec:
         runAsUser: 70
         runAsGroup: 70
         fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
       initContainers:
         - name: tls-permissions
           image: {{ include "examdesk.image" (dict "root" . "tier" "database") | quote }}
           imagePullPolicy: IfNotPresent
           command: [sh, -ec, 'umask 077 && cp /source/tls.crt /source/tls.key /tls/ && chmod 600 /tls/tls.key']
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: internal-source, mountPath: /source, readOnly: true}
             - {name: postgres-tls, mountPath: /tls}
@@ -34,6 +50,7 @@ spec:
           image: {{ include "examdesk.image" (dict "root" . "tier" "database") | quote }}
           imagePullPolicy: IfNotPresent
           args: [postgres, -c, ssl=on, -c, ssl_cert_file=/tls/tls.crt, -c, ssl_key_file=/tls/tls.key, -c, hba_file=/etc/examdesk/pg_hba.conf, -c, max_connections=40, -c, shared_buffers=128MB]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           env:
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: POSTGRES_PASSWORD}}
@@ -54,9 +71,35 @@ spec:
           volumeMounts:
             - {name: postgres, mountPath: /var/lib/postgresql/data}
             - {name: postgres-tls, mountPath: /tls, readOnly: true}
+            - {name: pg-run, mountPath: /var/run/postgresql}
+            - {name: pg-tmp, mountPath: /tmp}
+        {{- if .Values.threeTier.enabled }}
+        - name: redis
+          image: {{ include "examdesk.image" (dict "root" . "tier" "database") | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [redis-server]
+          args: [--dir, /cache, --port, "0", --tls-port, "6379", --tls-cert-file, /tls/tls.crt, --tls-key-file, /tls/tls.key, --tls-ca-cert-file, /tls/ca.crt, --tls-auth-clients, "no", --requirepass, "$(REDISCLI_AUTH)", --appendonly, "yes", --maxmemory, 128mb, --maxmemory-policy, noeviction]
+          env:
+            - name: REDISCLI_AUTH
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret }}, key: REDIS_PASSWORD}}
+          ports: [{name: redis-tls, containerPort: 6379}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          readinessProbe:
+            exec: {command: [sh, -ec, 'test "$(redis-cli --tls --cacert /tls/ca.crt ping)" = PONG']}
+            periodSeconds: 5
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 384Mi}}
+          volumeMounts:
+            - {name: filing-cache, mountPath: /cache}
+            - {name: internal-source, mountPath: /tls, readOnly: true}
+        {{- end }}
       volumes:
         - {name: internal-source, secret: {secretName: {{ .Values.internalTlsSecret }}}}
         - {name: postgres-tls, emptyDir: {medium: Memory}}
+        - {name: pg-run, emptyDir: {}}
+        - {name: pg-tmp, emptyDir: {}}
+        {{- if .Values.threeTier.enabled }}
+        - {name: filing-cache, persistentVolumeClaim: {claimName: filing-cache-data}}
+        {{- end }}
   volumeClaimTemplates:
     - metadata:
         name: postgres
@@ -83,19 +126,24 @@ spec:
       restartPolicy: Never
       automountServiceAccountToken: false
       {{- include "examdesk.pullSecret" . | nindent 6 }}
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: migrate
           image: {{ include "examdesk.image" (dict "root" . "tier" "backend") | quote }}
           imagePullPolicy: IfNotPresent
           command: [sh, -ec, '/app/node_modules/.bin/prisma migrate deploy && node dist/prisma/seed.js']
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           env:
             {{- include "examdesk.commonEnvironment" . | nindent 12 }}
             - {name: XDG_CACHE_HOME, value: /tmp}
             - name: DATABASE_URL
               valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: MIGRATION_DATABASE_URL}}
-          volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+          volumeMounts:
+            - {name: trust, mountPath: /trust, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
           resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 384Mi}}
       volumes:
+        - {name: tmp, emptyDir: {}}
         - name: trust
           secret:
             secretName: {{ .Values.internalTlsSecret }}

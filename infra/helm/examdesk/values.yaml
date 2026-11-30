@@ -14,6 +14,9 @@ testAccess:
     frontend: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/cscapp-production-frontend:dc6c5e4a428e-46331690468-1
     backend: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/cscapp-production-backend:dc6c5e4a428e-46331690468-1
     database: 240250534490.dkr.ecr.ap-southeast-2.amazonaws.com/cscapp-production-database:dc6c5e4a428e-46331690468-1
+threeTier:
+  enabled: false
+  cacheStorage: 1Gi
 appTlsSecret: examdesk-web-tls
 objectsTlsSecret: examdesk-objects-tls
 internalTlsSecret: examdesk-internal-tls

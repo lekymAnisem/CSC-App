@@ -1,3 +1,4 @@
+{{- if not .Values.threeTier.enabled }}
 {{- range $name, $settings := dict
   "prometheus" (dict "image" .Values.prometheusImage "port" 9090 "storage" "2Gi" "memory" "512Mi")
   "grafana" (dict "image" .Values.grafanaImage "port" 3000 "storage" "1Gi" "memory" "384Mi") }}
@@ -30,11 +31,15 @@ spec:
     spec:
       automountServiceAccountToken: false
       securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ ternary 65534 472 (eq $name "prometheus") }}
         fsGroup: {{ ternary 65534 472 (eq $name "prometheus") }}
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: {{ $name }}
           image: {{ $settings.image | quote }}
           ports: [{name: http, containerPort: {{ $settings.port }}}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           {{- if eq $name "prometheus" }}
           args: [--config.file=/config/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d, --storage.tsdb.retention.size=1GB]
           {{- else }}
@@ -48,6 +53,7 @@ spec:
           readinessProbe:
             httpGet: {path: {{ ternary "/-/ready" "/api/health" (eq $name "prometheus") }}, port: http}
           volumeMounts:
+            - {name: tmp, mountPath: /tmp}
             {{- if eq $name "prometheus" }}
             - {name: config, mountPath: /config, readOnly: true}
             - {name: token, mountPath: /secrets, readOnly: true}
@@ -59,6 +65,7 @@ spec:
             - {name: data, mountPath: /var/lib/grafana}
             {{- end }}
       volumes:
+        - {name: tmp, emptyDir: {}}
         - {name: config, configMap: {name: examdesk-{{ $name }}}}
         - {name: data, persistentVolumeClaim: {claimName: {{ $name }}-data}}
         {{- if eq $name "prometheus" }}
@@ -69,6 +76,7 @@ spec:
         {{- end }}
 {{- end }}
 ---
+# Node Exporter requires a read-only host root mount for node filesystem metrics.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -96,3 +104,4 @@ spec:
           volumeMounts: [{name: host, mountPath: /host, readOnly: true, mountPropagation: HostToContainer}]
       volumes:
         - {name: host, hostPath: {path: /, type: Directory}}
+{{- end }}

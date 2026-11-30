@@ -1,3 +1,4 @@
+{{- if not .Values.threeTier.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -73,3 +74,4 @@ data:
         options: {path: /dashboards}
   examdesk.json: |
     {{- .Files.Get "dashboards/examdesk.json" | nindent 4 }}
+{{- end }}

@@ -1,5 +1,9 @@
 {{- $root := . }}
-{{- range $name, $port := dict "frontend" 8080 "backend" 3000 "worker" 3001 }}
+{{- $workloads := dict "frontend" 8080 "backend" 3000 "worker" 3001 }}
+{{- if .Values.threeTier.enabled }}
+{{- $workloads = omit $workloads "worker" }}
+{{- end }}
+{{- range $name, $port := $workloads }}
 {{- $frontend := eq $name "frontend" }}
 {{- $worker := eq $name "worker" }}
 {{- $testProxy := and $frontend (eq (include "examdesk.isTestAccess" $root) "true") }}
@@ -34,6 +38,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ ternary 101 1000 $frontend }}
+        fsGroup: {{ ternary 101 1000 $frontend }}
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: {{ $name }}
@@ -46,22 +51,27 @@ spec:
           ports: [{name: http, containerPort: {{ $port }}}]
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           {{- if $frontend }}
           env:
             - name: EXAMDESK_OBJECT_ORIGIN
               value: {{ include "examdesk.objectsOrigin" $root | quote }}
-          {{- if $testProxy }}
           volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: nginx-config, mountPath: /etc/nginx/conf.d}
+            {{- if $testProxy }}
             - {name: test-proxy, mountPath: /etc/nginx/examdesk-proxy, readOnly: true}
-          {{- end }}
+            {{- end }}
           {{- else }}
           envFrom:
             - configMapRef: {name: examdesk-config}
             - secretRef: {name: {{ $root.Values.runtimeSecret }}}
           env:
             {{- include "examdesk.commonEnvironment" $root | nindent 12 }}
-          volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+          volumeMounts:
+            - {name: trust, mountPath: /trust, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
           {{- end }}
           startupProbe:
             httpGet: {path: {{ if $frontend }}/healthz{{ else if $worker }}/live{{ else }}/api/health/live{{ end }}, port: http}
@@ -78,14 +88,36 @@ spec:
           {{- else }}
           resources: {{ toYaml $root.Values.backendResources | nindent 12 }}
           {{- end }}
-      {{- if $testProxy }}
+        {{- if and (eq $name "backend") $root.Values.threeTier.enabled }}
+        - name: reservation-maintenance
+          image: {{ include "examdesk.image" (dict "root" $root "tier" "backend") | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [node, dist/src/worker.js]
+          ports: [{name: maintenance, containerPort: 3001}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          envFrom:
+            - configMapRef: {name: examdesk-config}
+            - secretRef: {name: {{ $root.Values.runtimeSecret }}}
+          env:
+            {{- include "examdesk.commonEnvironment" $root | nindent 12 }}
+          volumeMounts:
+            - {name: trust, mountPath: /trust, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe: {httpGet: {path: /ready, port: maintenance}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /live, port: maintenance}, periodSeconds: 10}
+          resources: {requests: {cpu: 25m, memory: 128Mi}, limits: {memory: 256Mi}}
+        {{- end }}
       volumes:
+        - {name: tmp, emptyDir: {}}
+        {{- if $frontend }}
+        - {name: nginx-config, emptyDir: {}}
+        {{- if $testProxy }}
         - {name: test-proxy, configMap: {name: examdesk-test-proxy}}
-      {{- else if not $frontend }}
-      volumes:
+        {{- end }}
+        {{- else }}
         - name: trust
           secret:
             secretName: {{ $root.Values.internalTlsSecret }}
             items: [{key: ca.crt, path: ca.crt}]
-      {{- end }}
+        {{- end }}
 {{- end }}

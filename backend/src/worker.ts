@@ -11,7 +11,16 @@ import {
 import SMTP from 'nodemailer';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
-import { db, env, notify, origin, production, random, redis } from './platform';
+import {
+  db,
+  env,
+  filingOnly,
+  notify,
+  origin,
+  production,
+  random,
+  redis,
+} from './platform';
 import { expireHolds } from './applications';
 import { scanDocument } from './documents';
 import { collectDefaultMetrics, Counter, Gauge, register } from 'prom-client';
@@ -97,7 +106,7 @@ const smtp = SMTP.createTransport({
   disableFileAccess: true,
   disableUrlAccess: true,
 });
-const queueUrl = env('SQS_QUEUE_URL');
+const queueUrl = filingOnly ? undefined : env('SQS_QUEUE_URL');
 const sqs = new SQSClient({
   region: env('AWS_REGION', 'ap-southeast-1'),
   endpoint: process.env.SQS_ENDPOINT,
@@ -362,16 +371,17 @@ async function run() {
     nextReminder = 0;
   while (!stopping) {
     try {
-      await dispatch();
+      if (!filingOnly) await dispatch();
       if (Date.now() > nextMaintenance) {
         nextMaintenance = Date.now() + 10000;
         await leased('maintenance:holds', expireHolds);
       }
-      if (Date.now() > nextReminder) {
+      if (!filingOnly && Date.now() > nextReminder) {
         nextReminder = Date.now() + 60000;
         await leased('maintenance:reminders', reminders);
       }
-      await receive();
+      if (filingOnly) await wait(1000);
+      else await receive();
       heartbeat = Date.now();
     } catch {
       process.stderr.write('Worker dependency unavailable\n');

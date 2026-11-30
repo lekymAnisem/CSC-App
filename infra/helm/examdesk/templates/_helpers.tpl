@@ -19,7 +19,10 @@ imagePullSecrets:
 
 {{- define "examdesk.image" -}}
   {{- $image := index .root.Values.images .tier -}}
-  {{- if eq (include "examdesk.isTestAccess" .root) "true" -}}
+  {{- if and .root.Values.threeTier.enabled (ne (include "examdesk.isTestAccess" .root) "true") -}}
+    {{- fail "threeTier.enabled requires localhost test access" -}}
+  {{- end -}}
+  {{- if and (not .root.Values.threeTier.enabled) (eq (include "examdesk.isTestAccess" .root) "true") -}}
     {{- $image = default (index .root.Values.testAccess.images .tier) $image -}}
   {{- end -}}
   {{- required (printf "Set images.%s from the GitOps release artifact" .tier) $image -}}
