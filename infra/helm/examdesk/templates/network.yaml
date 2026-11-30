@@ -29,7 +29,7 @@ spec:
   ingress:
     - from:
         - podSelector: {matchExpressions: [{key: app, operator: In, values: [backend, worker]}]}
-        {{- if .Values.testAccess.enabled }}
+        {{- if eq (include "examdesk.isTestAccess" .) "true" }}
         - podSelector: {matchLabels: {app: frontend}}
         {{- else }}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}

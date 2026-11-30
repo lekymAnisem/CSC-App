@@ -2,7 +2,7 @@
 {{- range $name, $port := dict "frontend" 8080 "backend" 3000 "worker" 3001 }}
 {{- $frontend := eq $name "frontend" }}
 {{- $worker := eq $name "worker" }}
-{{- $testProxy := and $frontend $root.Values.testAccess.enabled }}
+{{- $testProxy := and $frontend (eq (include "examdesk.isTestAccess" $root) "true") }}
 {{- $autoscaled := and (eq $name "backend") $root.Values.backendAutoscaling.enabled }}
 ---
 apiVersion: apps/v1
@@ -38,7 +38,7 @@ spec:
       containers:
         - name: {{ $name }}
           {{- $imageTier := ternary "frontend" "backend" $frontend }}
-          image: {{ required (printf "Set images.%s from the GitOps release artifact" $imageTier) (index $root.Values.images $imageTier) | quote }}
+          image: {{ include "examdesk.image" (dict "root" $root "tier" $imageTier) | quote }}
           imagePullPolicy: IfNotPresent
           {{- if $worker }}
           command: [node, dist/src/worker.js]

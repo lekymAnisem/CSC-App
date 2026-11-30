@@ -1,4 +1,4 @@
-{{- if not .Values.testAccess.enabled -}}
+{{- if ne (include "examdesk.isTestAccess" .) "true" -}}
 {{- $host := include "examdesk.appHost" . -}}
 {{- $objectsHost := include "examdesk.objectsHost" . -}}
 {{- $sharedHost := eq $host $objectsHost -}}

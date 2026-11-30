@@ -22,7 +22,7 @@ spec:
         fsGroup: 70
       initContainers:
         - name: tls-permissions
-          image: {{ required "Set the database image" .Values.images.database | quote }}
+          image: {{ include "examdesk.image" (dict "root" . "tier" "database") | quote }}
           imagePullPolicy: IfNotPresent
           command: [sh, -ec, 'umask 077 && cp /source/tls.crt /source/tls.key /tls/ && chmod 600 /tls/tls.key']
           volumeMounts:
@@ -31,7 +31,7 @@ spec:
           resources: {requests: {cpu: 5m, memory: 16Mi}, limits: {cpu: 100m, memory: 64Mi}}
       containers:
         - name: postgres
-          image: {{ required "Set the database image" .Values.images.database | quote }}
+          image: {{ include "examdesk.image" (dict "root" . "tier" "database") | quote }}
           imagePullPolicy: IfNotPresent
           args: [postgres, -c, ssl=on, -c, ssl_cert_file=/tls/tls.crt, -c, ssl_key_file=/tls/tls.key, -c, hba_file=/etc/examdesk/pg_hba.conf, -c, max_connections=40, -c, shared_buffers=128MB]
           env:
@@ -85,7 +85,7 @@ spec:
       {{- include "examdesk.pullSecret" . | nindent 6 }}
       containers:
         - name: migrate
-          image: {{ required "Set the backend image" .Values.images.backend | quote }}
+          image: {{ include "examdesk.image" (dict "root" . "tier" "backend") | quote }}
           imagePullPolicy: IfNotPresent
           command: [sh, -ec, '/app/node_modules/.bin/prisma migrate deploy && node dist/prisma/seed.js']
           env:

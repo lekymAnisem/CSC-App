@@ -51,12 +51,9 @@ Only the app and signed upload routes are public in the HTTPS deployment. The up
 
 ### Test without a DNS hostname
 
-Set the Argo CD Application destination namespace to `examdesk` and use the revision with test access support. In **Helm → Values**, paste the `images:` block from the successful release's `images.yaml` artifact, then append the following. For the declarative Application, put this setting in `gitops/values.site.yaml` and keep the release images in `gitops/values.release.yaml`.
+In Argo CD, select the repository and updated branch or commit, set the source path to `infra/helm/examdesk`, and set the destination namespace to `examdesk`. You can leave Helm Values and Parameters empty for a smoke deployment. When `appHost` is empty, the chart uses localhost test access and the pinned ECR test images listed in `infra/helm/examdesk/values.yaml`. The cluster still needs permission to pull from private ECR. Override `images:` with the block from a successful release artifact when you want to test a different build.
 
-```yaml
-testAccess:
-  enabled: true
-```
+If you use Helm values files, set `testAccess.enabled: true` to explicitly select localhost access. Set `testAccess.enabled: false` and provide `appHost` and release images for the HTTPS deployment.
 
 For a fresh test cluster, verify your Kubernetes context and bootstrap the internal secrets before syncing. After the frontend is ready, open [ExamDesk on localhost](http://localhost:18080) while the port forward is running.
 

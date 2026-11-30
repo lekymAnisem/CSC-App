@@ -20,7 +20,7 @@ data:
   ALLOW_SYNTHETIC_LOAD_FIXTURES: {{ .Values.loadTesting.enabled | quote }}
   SKIP_DOCUMENT_UPLOADS: {{ .Values.loadTesting.skipDocumentUploads | quote }}
   REQUIRE_EMAIL_VERIFICATION: {{ .Values.requireEmailVerification | quote }}
-{{- if .Values.testAccess.enabled }}
+{{- if eq (include "examdesk.isTestAccess" .) "true" }}
 ---
 apiVersion: v1
 kind: ConfigMap

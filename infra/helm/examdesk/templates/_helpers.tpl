@@ -9,12 +9,28 @@ imagePullSecrets:
 {{- required "Set appHost to the application's DNS hostname in the Argo CD Helm values" .Values.appHost -}}
 {{- end }}
 
+{{- define "examdesk.isTestAccess" -}}
+  {{- if kindIs "bool" .Values.testAccess.enabled -}}
+    {{- .Values.testAccess.enabled -}}
+  {{- else -}}
+    {{- empty .Values.appHost -}}
+  {{- end -}}
+{{- end }}
+
+{{- define "examdesk.image" -}}
+  {{- $image := index .root.Values.images .tier -}}
+  {{- if eq (include "examdesk.isTestAccess" .root) "true" -}}
+    {{- $image = default (index .root.Values.testAccess.images .tier) $image -}}
+  {{- end -}}
+  {{- required (printf "Set images.%s from the GitOps release artifact" .tier) $image -}}
+{{- end }}
+
 {{- define "examdesk.objectsHost" -}}
 {{- default (include "examdesk.appHost" .) .Values.objectsHost -}}
 {{- end }}
 
 {{- define "examdesk.appOrigin" -}}
-  {{- if .Values.testAccess.enabled -}}
+  {{- if eq (include "examdesk.isTestAccess" .) "true" -}}
     http://localhost:18080
   {{- else -}}
     {{- printf "https://%s" (include "examdesk.appHost" .) -}}
@@ -22,7 +38,7 @@ imagePullSecrets:
 {{- end }}
 
 {{- define "examdesk.objectsOrigin" -}}
-  {{- if .Values.testAccess.enabled -}}
+  {{- if eq (include "examdesk.isTestAccess" .) "true" -}}
     {{- include "examdesk.appOrigin" . -}}
   {{- else -}}
     {{- printf "https://%s" (include "examdesk.objectsHost" .) -}}
@@ -31,7 +47,7 @@ imagePullSecrets:
 
 {{- define "examdesk.commonEnvironment" -}}
 - name: NODE_ENV
-  value: {{ ternary "development" "production" .Values.testAccess.enabled | quote }}
+  value: {{ ternary "development" "production" (eq (include "examdesk.isTestAccess" .) "true") | quote }}
 - name: APP_ORIGIN
   value: {{ include "examdesk.appOrigin" . | quote }}
 - name: NODE_EXTRA_CA_CERTS
