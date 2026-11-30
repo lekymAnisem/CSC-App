@@ -419,6 +419,8 @@ jobs:
       - name: Trivy Frontend Image Scan
         if: always()
         run: |
+          scan_status=0
+          report="$GITHUB_WORKSPACE/reports/trivy-frontend.txt"
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$GITHUB_WORKSPACE/reports:/reports" \
@@ -431,7 +433,9 @@ jobs:
             --format table \
             --exit-code 1 \
             --output /reports/trivy-frontend.txt \
-            "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG"
+            "$ECR_REGISTRY/$ECR_FRONTEND:$IMAGE_TAG" || scan_status=$?
+          if [[ -s "$report" ]]; then cat "$report"; fi
+          exit "$scan_status"
 
       # ==========================================
       # SCAN BACKEND IMAGE
@@ -439,6 +443,8 @@ jobs:
       - name: Trivy Backend Image Scan
         if: always()
         run: |
+          scan_status=0
+          report="$GITHUB_WORKSPACE/reports/trivy-backend.txt"
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$GITHUB_WORKSPACE/reports:/reports" \
@@ -451,7 +457,9 @@ jobs:
             --format table \
             --exit-code 1 \
             --output /reports/trivy-backend.txt \
-            "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG"
+            "$ECR_REGISTRY/$ECR_BACKEND:$IMAGE_TAG" || scan_status=$?
+          if [[ -s "$report" ]]; then cat "$report"; fi
+          exit "$scan_status"
 
       # ==========================================
       # SCAN DATABASE IMAGE
@@ -459,6 +467,8 @@ jobs:
       - name: Trivy Database Image Scan
         if: always()
         run: |
+          scan_status=0
+          report="$GITHUB_WORKSPACE/reports/trivy-database.txt"
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$GITHUB_WORKSPACE/reports:/reports" \
@@ -471,7 +481,9 @@ jobs:
             --format table \
             --exit-code 1 \
             --output /reports/trivy-database.txt \
-            "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG"
+            "$ECR_REGISTRY/$ECR_DATABASE:$IMAGE_TAG" || scan_status=$?
+          if [[ -s "$report" ]]; then cat "$report"; fi
+          exit "$scan_status"
 
       # ==========================================
       # UPLOAD IMAGE SECURITY REPORTS
